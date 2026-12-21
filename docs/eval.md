@@ -57,6 +57,6 @@
 | Hosting (Render free + Neon free) | ₹0 |
 | RTO cost avoided at ₹175 per RTO | ₹32,025 |
 
-Ritu's threshold is ₹10 per rescued shipment. On paid tiers the LLM cost stays far below it, because rules handle about 96% of turns. In production the main cost would be the WhatsApp Business message fee (about ₹0.1 to ₹0.8 per conversation), not the AI.
+Ritu's threshold is ₹10 per rescued shipment. On paid tiers the LLM cost stays far below it, because rules handle about 96% of turns.
 
 Run with `--llm` (and `GEMINI_API_KEY` or `GROQ_API_KEY` set) to measure real token use instead of the estimate.
