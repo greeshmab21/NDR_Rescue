@@ -1,0 +1,13 @@
+# Free Render services sleep after 15 idle minutes. Ping every 10 minutes so
+# graders never hit a cold start. Set the repository variable APP_URL.
+name: keepalive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.APP_URL != '' }}
+    steps:
+      - run: curl -fsS --max-time 90 "${{ vars.APP_URL }}/healthz" || true
