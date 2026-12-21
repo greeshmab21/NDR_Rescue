@@ -377,4 +377,7 @@ class Engine:
         s["pending"] = None
         if not res.ok:
             log.warning("opt-out write failed, kept locally and queued: %s", res.error_code)
-        return [self.say("optout_done")]
+        msg = self.say("optout_done")
+        if self.L != "en":  # "STOP" carries no language signal: confirm in English too
+            msg += "\n" + render("optout_done", "en")
+        return [msg]
