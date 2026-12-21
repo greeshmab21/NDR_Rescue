@@ -9,17 +9,15 @@ An AI agent that rescues failed cash-on-delivery shipments for **Dellivery**. Fo
 
 ![console](docs/img/console.png)
 
+## Live demo and test logins
+- **Live app:** https://ndr-rescue-ugdx.onrender.com (ops console at `/console`). Works in an incognito window. The first load can take up to a minute if the free server was asleep.
+- **Logins:** none needed. The console is open for the demo (`CONSOLE_TOKEN` is not set on the live app). If you set `CONSOLE_TOKEN`, the console asks for that token once and keeps it in the browser.
+- **Try it:** in the console, press **New test NDR**, pick a reason and language, then reply in the customer chat that opens (for example `1`, then a date number, then a slot number, then `yes`).
+- **TMS key:** the app creates its own sandbox tenant on start. Graders pass their own key to the eval hooks.
+
 ## Architecture
-```
- TMS sandbox ──poll /v1/ndr (paged, 25 req/min/key)──► Worker ──► Orchestrator (service.py)
-     ▲                                                        │
-     │ idempotent writes (Idempotency-Key + read-back)        ▼
-     └────────────── TMS client ◄──── Conversation engine (rules → optional LLM on masked text)
-                                         │            │
-                         WhatsApp-style web chat   Timeline + outbox (Postgres)
-                                                       │
-                                                 Ops console (React)
-```
+Full diagram, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
+
 | Part | File |
 |---|---|
 | TMS client: per-key rate limit, retries with jitter, pagination, idempotent writes, read-back after ambiguous failures | `backend/app/tms/client.py` |
@@ -49,17 +47,21 @@ POST /api/eval/conversations              {"awb", "tms_api_key"} -> {"conversati
 POST /api/eval/conversations/{id}/messages {"text"}               -> {"messages": [{"text"}]}   (after any TMS write)
 ```
 
-## Run locally
+## Setup (run locally)
+Needs Python 3.11+ and Node 20+.
 ```
+cp .env.example .env                                      # all values optional; edit as needed
 cd frontend && npm ci && npx vite build && cd ..
 cd backend && pip install -r requirements.txt
-EVAL_HOOKS_ENABLED=true uvicorn app.main:app --reload     # console at http://localhost:8000/console
-python -m pytest -q                                       # 62 tests
+uvicorn app.main:app --reload                             # console at http://localhost:8000/console
+python -m pytest -q                                       # 72 tests
 python -m app.eval.harness -v                             # replay the 300 sample conversations
 ```
 On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and starts polling the NDR feed. Use **New test NDR** in the console to create a fresh NDR and open its customer chat.
 
 ## Configuration
+All settings come from environment variables (or a local `.env`, see [.env.example](.env.example)).
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | `sqlite:///./ndr.db` | Postgres in production (Neon) |
@@ -73,9 +75,42 @@ On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and 
 | `TMS_RPM`, `AUTOSTART_LIMIT`, `POLL_PAGES_PER_TICK` | `25`, `300`, `5` | Load controls |
 
 ## Deploy (free)
-A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The `keepalive` workflow pings `/healthz` every 10 minutes (set the repository variable `APP_URL`) so the free service doesn't sleep.
+A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The `keepalive` workflow pings `/healthz` every 10 minutes so the free service doesn't sleep. It uses the live URL by default; the repository variable `APP_URL` overrides it.
+
+### Hosting risks (live link must stay up until 31 Jan)
+- **Render free** sleeps after 15 idle minutes and has a monthly cap on free instance hours. One always-on service fits, but a second free service in the same workspace would not. GitHub can delay scheduled workflows, so a cold start of up to a minute is still possible.
+- **Neon free** has a monthly compute-hours quota. The worker touches the database every few seconds, so the database never scales to zero and could use up the quota before the month ends. Planned fix: let the worker idle the database when nothing is pending.
+- **GitHub Actions** turns off scheduled workflows after 60 days without repository activity. That is after 31 Jan.
+
+## Feature status
+| Item | Status | Where |
+|---|---|---|
+| M1 Discovery note (2 pages) | Done | [docs/discovery.md](docs/discovery.md) |
+| M2 TMS client: retries with backoff, rate limit, pagination, idempotent writes | Done | `backend/app/tms/client.py` |
+| M3 Conversation agent: per-reason opener, customer's language, slot / address with pincode check / prepaid, read-back, one reminder, polite close | Done | `backend/app/agent/` |
+| New date or cancel menu with numbered dates and slots, cancel confirmed twice | Done | `engine.py`, `templates.py` |
+| M4 Write-back and per-shipment timeline | Done | `backend/app/service.py` |
+| M5 Ops console: filters, conversation view, takeover, metrics | Done | `frontend/src/Console.jsx` |
+| M6 PII masked in LLM prompts and logs, no promises, STOP opt-out | Done | `backend/app/agent/safety.py` |
+| G1 Eval on 300 conversations and ₹ per rescue | Done (300/300, ₹0 free tier) | [docs/eval.md](docs/eval.md) |
+| G2 Per-brand tone, allowed actions, languages | Done | console Brands tab, `brand_settings` |
+| Bonus: pincode serviceability check | Done | `TMSClient.check_pincode` |
+| Bonus: Hindi and Tamil script replies | Done | `templates.py` |
+| Bonus: voice call (Bolna) | Built, off on the live app until a Bolna key and agent are set | [docs/voice_agent.md](docs/voice_agent.md) |
+| LLM fallback (Gemini, Groq) | Built, off on the live app (no keys set); rules cover the 300 samples | `backend/app/agent/llm.py` |
+| Real WhatsApp channel | Not built; web chat stands in | |
+
+## AI usage log
+| Where | Tool | What it did | What I did |
+|---|---|---|---|
+| Understanding the brief | Claude (Claude Code, Opus) | Summarised the pack, probed the TMS sandbox (rate limit, lost writes, idempotency), drafted the plan | Chose the stack, hosting, voice provider, reminder timing and the address-then-slot flow |
+| Discovery note | Claude | Drafted `docs/discovery.md` from the probe results | Reviewed and edited |
+| Code | Claude Code | Wrote the backend, frontend, tests, eval harness and deploy files, commit by commit | Reviewed each part, asked for changes (for example the new-date / cancel menu), deployed on Render and Neon |
+| Testing | Claude Code | Ran pytest, the 300-sample eval and live tests on the deployed app | Checked results on the live link |
+| At runtime | Gemini Flash-Lite, then Groq (free tiers) | Optional fallback to read a customer message the rules can't parse. Gets masked text only, never phone numbers or addresses | Decided rules-first to keep cost at ₹0 |
 
 ## Docs
+- [Architecture](ARCHITECTURE.md)
 - [Discovery note](docs/discovery.md)
 - [Walkthrough notes: wrong-reschedule role-play, trade-offs, week-1 metrics](docs/walkthrough.md)
 - [Eval results and cost per rescue](docs/eval.md)

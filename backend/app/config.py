@@ -4,6 +4,13 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+try:  # read a local .env if present; real environment variables win
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
+
 
 def _bool(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
