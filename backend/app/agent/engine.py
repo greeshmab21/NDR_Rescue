@@ -10,6 +10,7 @@ write -> close. Address fixes are written first, then a slot is offered.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Protocol
@@ -18,11 +19,19 @@ from . import dates as D
 from .lang import detect, opener_language
 from .nlu import Parsed, parse
 from .safety import violates_promise_policy
-from .templates import fmt_address, fmt_date, fmt_options, fmt_slot, render
+from .templates import fmt_address, fmt_date, fmt_menu, fmt_options, fmt_slot, fmt_slot_menu, render
 
 log = logging.getLogger("agent")
 
 TERMINAL = {"rto", "opted_out", "closed_abuse"}
+
+_DIGITS = str.maketrans("०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯", "01234567890123456789")
+_CHOICE = re.compile(r"^\s*(?:option|opt|no\.?|number|#)?\s*([1-9])\s*[.)]?\s*$", re.I)
+
+
+def parse_choice(text: str) -> int | None:
+    m = _CHOICE.match((text or "").translate(_DIGITS))
+    return int(m.group(1)) if m else None
 
 _FORMAL_EN = [("Hi ", "Dear "), ("Great. ", "Thank you. "), ("Done. ", "This is now complete. "), ("No problem. ", "Certainly. "),
               ("Sure. ", "Certainly. "), ("Thanks. ", "Thank you. "), ("Okay, ", "Certainly, ")]
@@ -122,6 +131,15 @@ class Engine:
             text = render("human_handoff", self.L)
         return text
 
+    def _day_menu(self) -> str:
+        dates = D.allowed_dates(self._today())
+        self.s["menu"], self.s["menu_dates"] = "day", [d.isoformat() for d in dates]
+        return fmt_menu(dates, self.L)
+
+    def _slot_menu(self) -> str:
+        self.s["menu"] = "slot"
+        return fmt_slot_menu(self.L)
+
     def _allowed(self, action: str) -> bool:
         return action in self.brand.allowed_actions
 
@@ -134,14 +152,18 @@ class Engine:
             if a.get("line1") and a.get("landmark") is not None and not a.get("pincode"):
                 return self.say("ask_pincode")
             return self.say("ask_address")
+        if s.get("last_menu") == "main" and s["stage"] == "await_reply":
+            return self.opener()[0].split("\n", 1)[-1]
         if s["goal"] == "cod_choice":
             return self.say("ask_cod_choice")
-        return self.say("ask_day_slot", options=self._opts())
+        return self.say("ask_day_slot", options=self._day_menu())
 
     # ------------------------------------------------------------- opener
     def opener(self) -> list[str]:
         reason = self.ndr.get("reason_code", "CUSTOMER_NOT_REACHABLE")
-        key = f"open_{reason}" if f"open_{reason}" else "open_CUSTOMER_NOT_REACHABLE"
+        key = f"open_{reason}"
+        if reason != "ADDRESS_ISSUE":
+            self.s["menu"] = "main"
         try:
             return [self.say(key)]
         except KeyError:
@@ -179,6 +201,13 @@ class Engine:
             s["status"], s["stage"] = "handed_off", "human"
             return [self.say("human_handoff")]
 
+        choice = parse_choice(text)
+        menu = s.get("menu")
+        s["menu"] = None  # a handler that shows a menu sets it again
+        s["last_menu"] = menu
+        if choice is not None and menu and not (s["stage"] == "confirm" and s["pending"]):
+            return self._menu_choice(menu, choice)
+
         replies: list[str] = []
         if p.discount:
             replies.append(self.say("no_promise"))
@@ -196,17 +225,44 @@ class Engine:
                 s["pending"], s["stage"] = None, "collect"
                 if pending == "rto":
                     s["goal"] = "reattempt"
-                    return replies + [self.say("ask_day_slot", options=self._opts())]
+                    return replies + [self.say("ask_day_slot", options=self._day_menu())]
                 return replies + [self.say("what_to_change")]
             if not changed and not p.negate:
                 if p.wants_delivery and s["pending"]["action"] == "rto":
                     s["pending"], s["stage"], s["goal"] = None, "collect", "reattempt"
-                    return replies + [self.say("ask_day_slot", options=self._opts())]
+                    return replies + [self.say("ask_day_slot", options=self._day_menu())]
                 s["unknown_count"] += 1
                 return replies + [self.say("not_understood", question=self._confirm_text())]
             s["pending"] = None  # new info replaces the pending outcome
 
         return replies + self._route(p)
+
+    # ------------------------------------------------------------- numbered menus
+    def _menu_choice(self, menu: str, n: int) -> list[str]:
+        s = self.s
+        if menu == "main":
+            cod = self.ndr.get("reason_code") == "COD_NOT_READY"
+            options = ["prepaid", "deliver", "cancel"] if cod else ["deliver", "cancel"]
+            if n <= len(options):
+                pick = options[n - 1]
+                if pick == "deliver":
+                    return self._route(Parsed(wants_delivery=True))
+                if pick == "cancel":
+                    return self._route(Parsed(refuse=True))
+                return self._route(Parsed(prepaid=True))
+            s["menu"] = "main"
+            return [self.say("not_understood", question=self.opener()[0].split("\n", 1)[-1])]
+        if menu == "day":
+            dates = s.get("menu_dates") or []
+            if 1 <= n <= len(dates):
+                s["slot"]["date"] = dates[n - 1]
+                return self._slot_flow(Parsed())
+            return [self.say("not_understood", question=self.say("ask_day_slot", options=self._day_menu()))]
+        if menu == "slot":
+            if 1 <= n <= 3:
+                return self._slot_flow(Parsed(slot=("morning", "afternoon", "evening")[n - 1]))
+            return [self.say("not_understood", question=self._slot_menu())]
+        return [self.say("not_understood", question=self.current_question())]
 
     # ------------------------------------------------------------- routing
     def _route(self, p: Parsed) -> list[str]:
@@ -222,7 +278,7 @@ class Engine:
                 return [self.say("confirm_prepaid")]
             if not self._allowed("prepaid"):
                 s["goal"] = "reattempt"
-                return [self.say("prepaid_unavailable", options=self._opts())]
+                return [self.say("prepaid_unavailable", options=self._day_menu())]
         need_address = s["goal"] == "address" and "address" not in s["done"]
         if p.has_address_info or (need_address and (p.line1 or p.landmark or p.pincode)):
             if p.has_slot_info:
@@ -240,7 +296,7 @@ class Engine:
             return self._slot_flow(p)
         if s["stage"] == "offer_slot" and (p.negate or p.affirm):
             s["stage"] = "closed"
-            return [self.say("closing_thanks")] if p.negate else [self.say("ask_day_slot", options=self._opts())]
+            return [self.say("closing_thanks")] if p.negate else [self.say("ask_day_slot", options=self._day_menu())]
         if p.affirm and need_address:
             return [self.say("ask_address")]
         # Nothing usable: steer back to the delivery.
@@ -272,7 +328,7 @@ class Engine:
                 nxt = D.next_allowed(today, d)
                 if nxt is None:
                     draft.pop("date")
-                    return [self.say("date_out_of_range", options=self._opts())]
+                    return [self.say("date_out_of_range", options=self._day_menu())]
                 draft["date"] = nxt.isoformat()
                 if draft.get("slot"):
                     s["pending"] = {"action": "reattempt", "payload": dict(draft)}
@@ -280,17 +336,17 @@ class Engine:
                     return [self.say("date_sunday", date=fmt_date(nxt, self.L), slot=fmt_slot(draft["slot"], self.L))]
             elif not ok:
                 draft.pop("date")
-                return [self.say("date_out_of_range", options=self._opts())]
+                return [self.say("date_out_of_range", options=self._day_menu())]
         if draft.get("date") and draft.get("slot"):
             s["pending"] = {"action": "reattempt", "payload": {"date": draft["date"], "slot": draft["slot"]}}
             s["stage"] = "confirm"
             return [self._confirm_text()]
         s["stage"] = "collect"
         if draft.get("date"):
-            return [self.say("ask_slot", date=fmt_date(date.fromisoformat(draft["date"]), self.L))]
+            return [self.say("ask_slot", date=fmt_date(date.fromisoformat(draft["date"]), self.L), slots=self._slot_menu())]
         if draft.get("slot"):
-            return [self.say("ask_day", slot=fmt_slot(draft["slot"], self.L), options=self._opts())]
-        return [self.say("ask_day_slot", options=self._opts())]
+            return [self.say("ask_day", slot=fmt_slot(draft["slot"], self.L), options=self._day_menu())]
+        return [self.say("ask_day_slot", options=self._day_menu())]
 
     # ------------------------------------------------------------- address
     def _address_flow(self, p: Parsed) -> list[str]:
@@ -357,7 +413,7 @@ class Engine:
             if res.error_code in ("BAD_DATE", "BAD_SLOT"):
                 s["pending"], s["slot"] = None, {}
                 s["stage"] = "collect"
-                return [self.say("date_out_of_range", options=self._opts())]
+                return [self.say("date_out_of_range", options=self._day_menu())]
             if res.error_code == "NOT_SERVICEABLE":
                 s["pending"] = None
                 s["addr"].pop("pincode", None)
@@ -379,7 +435,7 @@ class Engine:
                 s["goal"] = "reattempt"
                 return self._slot_flow(Parsed())
             s["goal"], s["stage"] = "reattempt", "offer_slot"
-            return [self.say("address_done_offer_slot", options=self._opts())]
+            return [self.say("address_done_offer_slot", options=self._day_menu())]
         if act == "prepaid":
             s["status"], s["stage"], s["outcome"] = "resolved", "closed", "prepaid"
             link = (res.result or {}).get("payment_link") or "the link we'll send by SMS"

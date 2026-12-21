@@ -206,3 +206,46 @@ def test_log_filter_masks_pii():
     rec = logging.LogRecord("x", logging.INFO, "", 0, "customer 9876543210 pin 400013", (), None)
     PIIFilter().filter(rec)
     assert "9876543210" not in rec.getMessage() and "400013" not in rec.getMessage()
+
+
+def test_menu_new_delivery_by_numbers():
+    fake, eng = setup()
+    r = chat(eng, "1", "2", "3", "yes")
+    assert "1. Monday, 21 Dec" in r[0][0] and "2. Tuesday, 22 Dec" in r[0][0]
+    assert "3. evening" in r[1][0]
+    assert "Tuesday, 22 Dec" in r[2][0] and "correct" in r[2][0]
+    assert fake.shipments["AWB1"]["next_attempt"] == {"date": "2026-12-22", "slot": "evening"}
+
+
+def test_menu_skips_sunday():
+    _, eng = setup(now=FRIDAY)
+    r = chat(eng, "1")
+    assert "Sunday" not in r[0][0] and "Monday, 28 Dec" in r[0][0]
+
+
+def test_menu_cancel_confirms_once_then_rto():
+    fake, eng = setup(lang="hi")
+    r = chat(eng, "२")
+    assert fake.shipments["AWB1"]["status"] == "NDR"  # nothing written before the second confirmation
+    assert "सही है?" in r[0][0]
+    chat(eng, "हाँ")
+    assert fake.shipments["AWB1"]["status"] == "RTO_CONFIRMED"
+
+
+def test_menu_cancel_then_no_goes_to_delivery():
+    fake, eng = setup()
+    r = chat(eng, "2", "no")
+    assert "Which day" in r[1][0]
+    assert fake.shipments["AWB1"]["status"] == "NDR"
+
+
+def test_cod_menu_prepaid():
+    fake, eng = setup("COD_NOT_READY")
+    chat(eng, "1", "yes")
+    assert fake.shipments["AWB1"]["payment_mode"] == "PREPAID_PENDING"
+
+
+def test_offtopic_reshows_main_menu():
+    _, eng = setup()
+    r = chat(eng, "who won the cricket match?")
+    assert "1." in r[0][0] and "2." in r[0][0] and "Cancel" in r[0][0]
