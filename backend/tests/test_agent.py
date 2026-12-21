@@ -191,3 +191,18 @@ def test_masking():
     m = mask("Call me on 9876543210, I'm Asha Rao at 1, Old Road 400013", name="Asha Rao",
              address={"line1": "1, Old Road"}, aggressive=True)
     assert "9876543210" not in m and "Asha" not in m and "Old Road" not in m and "400013" not in m
+
+
+def test_formal_tone():
+    _, eng = setup(brand=BrandConfig(tone="formal"))
+    assert eng.opener()[0].startswith("Dear Asha")
+    _, eng_hi = setup(lang="hi", brand=BrandConfig(tone="formal"))
+    assert "Asha जी" in eng_hi.opener()[0]
+
+
+def test_log_filter_masks_pii():
+    import logging
+    from app.main import PIIFilter
+    rec = logging.LogRecord("x", logging.INFO, "", 0, "customer 9876543210 pin 400013", (), None)
+    PIIFilter().filter(rec)
+    assert "9876543210" not in rec.getMessage() and "400013" not in rec.getMessage()

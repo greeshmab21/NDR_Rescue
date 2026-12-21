@@ -54,7 +54,7 @@ POST /api/eval/conversations/{id}/messages {"text"}               -> {"messages"
 cd frontend && npm ci && npx vite build && cd ..
 cd backend && pip install -r requirements.txt
 EVAL_HOOKS_ENABLED=true uvicorn app.main:app --reload     # console at http://localhost:8000/console
-python -m pytest -q                                       # 60 tests
+python -m pytest -q                                       # 62 tests
 python -m app.eval.harness -v                             # replay the 300 sample conversations
 ```
 On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and starts polling the NDR feed. Use **New test NDR** in the console to create a fresh NDR and open its customer chat.
@@ -78,4 +78,5 @@ A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The 
 ## Docs
 - [Discovery note](docs/discovery.md)
 - [Walkthrough notes: wrong-reschedule role-play, trade-offs, week-1 metrics](docs/walkthrough.md)
+- [Eval results and cost per rescue](docs/eval.md)
 - [Voice fallback](docs/voice_agent.md)

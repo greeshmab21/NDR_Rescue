@@ -24,6 +24,19 @@ log = logging.getLogger("agent")
 
 TERMINAL = {"rto", "opted_out", "closed_abuse"}
 
+_FORMAL_EN = [("Hi ", "Dear "), ("Great. ", "Thank you. "), ("Done. ", "This is now complete. "), ("No problem. ", "Certainly. "),
+              ("Sure. ", "Certainly. "), ("Thanks. ", "Thank you. "), ("Okay, ", "Certainly, ")]
+_FORMAL_HINGLISH = [("Theek hai. ", "Ji, theek hai. "), ("Ho gaya. ", "Ji, ho gaya. "), ("Koi baat nahi. ", "Ji, koi baat nahi. ")]
+
+
+def apply_formal_tone(text: str, lang: str) -> str:
+    """Brand tone 'formal': more deferential wording. Hindi and Tamil templates are already formal (aap / நீங்கள்)."""
+    pairs = _FORMAL_EN if lang == "en" else _FORMAL_HINGLISH if lang == "hinglish" else []
+    for a, b in pairs:
+        if text.startswith(a) or f"\n{a}" in text:
+            text = text.replace(a, b, 1)
+    return text
+
 
 @dataclass
 class WriteResult:
@@ -97,7 +110,13 @@ class Engine:
         }
 
     def say(self, key: str, **kw) -> str:
-        text = render(key, self.L, **{**self._ctx(), **kw})
+        ctx = {**self._ctx(), **kw}
+        if self.brand.tone == "formal":
+            # Respectful forms of address per language.
+            ctx["name"] = {"hi": f"{ctx['name']} जी", "hinglish": f"{ctx['name']} ji", "ta": f"{ctx['name']} அவர்களே"}.get(self.L, ctx["name"])
+        text = render(key, self.L, **ctx)
+        if self.brand.tone == "formal":
+            text = apply_formal_tone(text, self.L)
         if violates_promise_policy(text):  # defence in depth; templates never should
             log.error("blocked promise-like text for template %s", key)
             text = render("human_handoff", self.L)

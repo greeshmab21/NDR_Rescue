@@ -124,7 +124,18 @@ def score(conv: dict, ship: dict, state: dict, replies: list[str], ports: Harnes
     return False, f"unknown gold action {a}"
 
 
-def run(path: Path, understand=None, error_rate=0.1, lose_rate=0.3, verbose=False) -> dict:
+EST_TOKENS_IN, EST_TOKENS_OUT = 350, 40  # measured size of one masked fallback prompt + JSON answer
+
+
+def run(path: Path, understand=None, error_rate=0.1, lose_rate=0.3, verbose=False, router=None) -> dict:
+    fallback_turns = {"n": 0}
+    inner = understand
+
+    def counting_understand(text, lang, state):
+        fallback_turns["n"] += 1
+        return inner(text, lang, state) if inner else None
+
+    understand = counting_understand
     convs = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
     fake = FakeTMS(error_rate=error_rate, lose_write_rate=lose_rate, today=EVAL_NOW, seed=11)
     fake.serviceable |= set(CITY_PINS.values())
@@ -166,18 +177,52 @@ def run(path: Path, understand=None, error_rate=0.1, lose_rate=0.3, verbose=Fals
                 for r in replies:
                     print("   bot:", r)
     report = {k: {"n": v["n"], "accuracy": round(v["ok"] / v["n"], 3)} for k, v in sorted(by.items())}
-    return {"report": report, "failures": failures, "tms_calls": len(fake.calls), "client_stats": vars(client.stats) | {"events": None}}
+    from app.config import Settings
+    st = Settings()
+    rescued = sum(by[f"action:{a}"]["ok"] for a in ("reattempt", "address_update", "prepaid"))
+    if router is not None and router.usage.calls:
+        tin, tout, calls = router.usage.input_tokens, router.usage.output_tokens, router.usage.calls
+    else:  # rules-only run: estimate what the fallback turns would cost on a paid tier
+        calls = fallback_turns["n"]
+        tin, tout = calls * EST_TOKENS_IN, calls * EST_TOKENS_OUT
+    inr_paid = tin / 1e6 * st.llm_inr_per_m_input + tout / 1e6 * st.llm_inr_per_m_output
+    turns = sum(len(c["customer_turns"]) for c in convs)
+    cost = {
+        "customer_turns": turns, "llm_fallback_turns": fallback_turns["n"], "llm_calls": calls,
+        "llm_tokens_in": tin, "llm_tokens_out": tout, "rescued_shipments": rescued,
+        "inr_llm_total_paid_tier": round(inr_paid, 4), "inr_llm_total_free_tier": 0.0,
+        "inr_per_rescued_paid_tier": round(inr_paid / rescued, 4) if rescued else None,
+        "inr_per_rescued_free_tier": 0.0,
+        "tms_calls_per_conversation": round(len(fake.calls) / len(convs), 2),
+        "rto_cost_avoided_inr": rescued * 175,
+    }
+    return {"report": report, "failures": failures, "tms_calls": len(fake.calls), "cost": cost,
+            "client_stats": vars(client.stats) | {"events": None}}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("path", nargs="?", default=str(Path(__file__).resolve().parents[2] / "data" / "sample_conversations.jsonl"))
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--llm", action="store_true", help="use the real free-tier LLM fallback (needs GEMINI_API_KEY or GROQ_API_KEY)")
+    ap.add_argument("--json", help="write the full report to this file")
     args = ap.parse_args(argv)
-    out = run(Path(args.path), verbose=args.verbose)
+    router = None
+    understand = None
+    if args.llm:
+        from app.agent.llm import LLMRouter
+        router = LLMRouter()
+        understand = lambda text, lang, state: router.understand(text, lang, state)  # noqa: E731
+    out = run(Path(args.path), understand=understand, verbose=args.verbose, router=router)
+    if args.json:
+        Path(args.json).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
     for k, v in out["report"].items():
         print(f"{k:32s} {v['accuracy']*100:6.1f}%  (n={v['n']})")
     print("failures:", len(out["failures"]))
+    c = out["cost"]
+    print(f"cost: {c['llm_fallback_turns']} of {c['customer_turns']} customer turns needed the LLM fallback; "
+          f"INR {c['inr_per_rescued_paid_tier']} per rescued shipment at paid-tier prices, INR 0 on the free tier; "
+          f"{c['rescued_shipments']} rescued, INR {c['rto_cost_avoided_inr']} RTO cost avoided")
     print("TMS calls:", out["tms_calls"], "client:", {k: v for k, v in out["client_stats"].items() if k != "events"})
     return 0 if not out["failures"] else 1
 

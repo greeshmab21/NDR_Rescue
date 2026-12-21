@@ -27,6 +27,26 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(
 log = logging.getLogger("api")
 
 
+class PIIFilter(logging.Filter):
+    """Last line of defence: mask phones, emails and pincodes in every log line."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+        except Exception:  # noqa: BLE001
+            return True
+        masked = mask(msg)
+        if masked != msg:
+            record.msg, record.args = masked, ()
+        return True
+
+
+for _h in logging.getLogger().handlers:
+    _h.addFilter(PIIFilter())
+for _name in ("uvicorn.access", "uvicorn.error", "httpx"):
+    logging.getLogger(_name).addFilter(PIIFilter())
+
+
 class StartIn(BaseModel):
     awb: str
     tms_api_key: str
