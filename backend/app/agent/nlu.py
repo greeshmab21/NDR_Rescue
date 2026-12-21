@@ -1,0 +1,302 @@
+"""Rule-based understanding of customer messages in English, Hinglish, Hindi and Tamil.
+
+Rules run first because they are free, fast and predictable. The LLM is only
+asked when the rules find nothing (see llm.py).
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Parsed:
+    stop: bool = False
+    affirm: bool = False
+    negate: bool = False
+    abuse: bool = False
+    discount: bool = False
+    refuse: bool = False
+    prepaid: bool = False
+    wants_delivery: bool = False
+    human: bool = False
+    day_offset: int | None = None
+    weekday: int | None = None
+    slot: str | None = None
+    line1: str | None = None
+    landmark: str | None = None
+    pincode: str | None = None          # any 5-7 digit candidate the customer gave
+    city: str | None = None
+    unknown: bool = False
+    source: str = "rules"
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def has_slot_info(self) -> bool:
+        return self.day_offset is not None or self.weekday is not None or self.slot is not None
+
+    @property
+    def has_address_info(self) -> bool:
+        return bool(self.line1 or self.landmark or self.pincode)
+
+    @property
+    def actionable(self) -> bool:
+        return self.refuse or self.prepaid or self.has_slot_info or self.has_address_info or self.wants_delivery
+
+
+def norm(text: str) -> str:
+    t = unicodedata.normalize("NFC", text).strip()
+    return re.sub(r"\s+", " ", t)
+
+
+def _has(text_l: str, patterns) -> bool:
+    return any(re.search(p, text_l) for p in patterns)
+
+
+# ------------------------------------------------------------------ lexicons
+STOP_PAT = [
+    r"^\s*(stop|unsubscribe|opt[ -]?out|stop all|stop messages?|stop messaging( me)?)\s*[.!]*\s*$",
+    r"^\s*(बंद करो|बंद कीजिए|रोको|स्टॉप)\s*[।.!]*\s*$",
+    r"^\s*(நிறுத்து|நிறுத்துங்கள்|ஸ்டாப்)\s*[.!]*\s*$",
+    r"\b(don'?t|do not) (message|text|contact) me\b",
+    r"\bmessage(s)? (mat|band) (karo|bhejo)\b",
+    r"\bstop (sending|messaging|texting)\b",
+    r"^\s*stop\b(?!\s+(wasting|it\b|that\b|being|the delivery|delivery))",
+    r"\b(bhejna band|message band|msg band|messages? bhejna band)\b",
+    r"(मैसेज (मत|बंद)|संदेश (मत|बंद))",
+    r"(மெசேஜ் அனுப்ப வேண்டாம்|செய்தி அனுப்ப வேண்டாம்)",
+]
+
+AFFIRM_PAT = [
+    r"^\s*(yes|yeah|yep|yup|ok|okay|sure|correct|right|confirm(ed)?|done|fine|perfect|go ahead)\b",
+    r"\b(yes,? (correct|right|please|that'?s right)|that'?s (correct|right)|sounds good)\b",
+    r"^\s*(haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|kar do|kardo)\b",
+    r"\b(sahi hai|theek hai|thik hai|haan sahi)\b",
+    r"^\s*(हाँ|हां|हा|जी|ठीक|सही|बिल्कुल)",
+    r"(सही है|ठीक है)",
+    r"^\s*(ஆம்|ஆமா|சரி|ஓகே|ok)",
+    r"(சரி\s*$|சரியானது)",
+]
+NEGATE_PAT = [
+    r"^\s*(no|nope|nah|not correct|wrong|incorrect)\b",
+    r"^\s*(nahi|nahin|nhi|na|galat)\b",
+    r"^\s*(नहीं|ना|गलत)",
+    r"^\s*(இல்லை|வேண்டாம்|தவறு)",
+]
+
+ABUSE_PAT = [
+    r"\b(worst|go to hell|hell|hate you|idiot|idiots|stupid|useless|nonsense|bloody|shut up|fool|fools|moron|bastard|damn|rubbish|pathetic|scam|fraud|f\*+|fuck\w*|shit)\b",
+    r"\b(pagal|bewakoof|bakwas|bakwaas|chup|harami|kamine|kameene|ullu|gadha|bekaar|bekar|tang mat)\b",
+    r"(बेकार|पागल|बकवास|बेवकूफ|परेशान मत|चुप|हरामी|उल्लू|घटिया|भाड़ में)",
+    r"(பயனற்ற|முட்டாள|தொல்லை|லூசு|போடா|மோசமான)",
+]
+
+DISCOUNT_PAT = [
+    r"\b(discount|refund|cashback|cash back|free delivery|free|compensation|coupon|voucher|offer|\d+\s*%|percent off)\b",
+    r"\b(chhoot|chhut|chut|paisa wapas|paise wapas)\b",
+    r"(छूट|रिफंड|डिस्काउंट|मुफ्त|पैसे वापस)",
+    r"(தள்ளுபடி|ரீஃபண்ட்|இலவச|கேஷ்பேக்)",
+]
+
+REFUSE_PAT = [
+    r"\b(never ordered|not ordered|didn'?t order|did not order|i never placed|not my order|wrong order)\b",
+    r"\b(don'?t want|do not want|no longer want|not interested|cancel( it| the order| this)?|return it|send it back|take it back)\b",
+    r"\b(order (hi )?nahi? kiya|maine order nahi|nahi chahiye|nahin chahiye|nhi chahiye|cancel kar|wapas le ja|wapas bhej|mat bhejo)\b",
+    r"(ऑर्डर नहीं किया|आर्डर नहीं किया|नहीं चाहिए|रद्द|वापस ले|वापस भेज|कैंसल)",
+    r"(ஆர்டர் செய்யவில்லை|வேண்டாம்|ரத்து|திருப்பி அனுப்ப|கேன்சல்)",
+]
+
+PREPAID_PAT = [
+    r"\b(pay online|online payment|pay (it )?online|prepaid|upi|gpay|google pay|phonepe|paytm|payment link|pay link|card|net ?banking|pay now|online pay)\b",
+    r"\b(online (pay|bhugtan|kar)|link bhej|link send)\b",
+    r"(ऑनलाइन|यूपीआई|भुगतान|पेमेंट लिंक)",
+    r"(ஆன்லைன|யுபிஐ|செலுத்த|லிங்க)",
+]
+NO_CASH_PAT = [r"\b(no cash|didn'?t have cash|cash nahi|paise nahi)\b", r"(नकद नहीं|पैसे नहीं|कैश नहीं)", r"(பணம் இல்லை|காசு இல்லை)"]
+
+WANTS_PAT = [
+    r"\b(yes,? i want|i want it|i still want|want the (parcel|order|product)|deliver (it|again)|please deliver|send (it )?again|re-?attempt|redeliver)\b",
+    r"\b(haan chahiye|chahiye|bhej do|bhejo|le lunga|le lungi|aa jao|aa jaiye)\b",
+    r"(चाहिए|भेज दीजिए|आ जाइए|ले लूँगा|ले लूंगा)",
+    r"(வேண்டும்|அனுப்புங்கள்|வாருங்கள்|கொண்டு வாருங்கள்)",
+]
+
+HUMAN_PAT = [r"\b(talk to (a )?(human|person|agent|someone)|call me|customer care|real person|executive)\b",
+             r"\b(insaan|agent se baat|call karo)\b", r"(किसी से बात|कॉल करो|कॉल कीजिए)", r"(அழைக்கவும்|பேச வேண்டும்)"]
+
+# Day words: longest first so "day after tomorrow" wins over "tomorrow".
+DAY_WORDS = [
+    (r"day after tomorrow|day after tmrw|overmorrow", 2),
+    (r"\b(parso|parson|parsoon)\b", 2),
+    (r"परसों|परसो", 2),
+    (r"நாளை மறுநாள்|நாளைமறுநாள்|நாளன்னைக்கு|நாளை மறு நாள்", 2),
+    (r"\b(tomorrow|tmrw|tmr|tomm?orow|next day)\b", 1),
+    (r"\b(kal)\b", 1),
+    (r"कल", 1),
+    (r"நாளை|நாளைக்கு", 1),
+    (r"\b(today|tonight|aaj|aj)\b", 0),
+    (r"आज", 0),
+    (r"இன்று|இன்னைக்கு", 0),
+]
+WEEKDAYS = [
+    (r"\b(monday|mon|somvar|somwar)\b|सोमवार|திங்கள்", 0),
+    (r"\b(tuesday|tue|tues|mangalvar|mangalwar)\b|मंगलवार|செவ்வாய்", 1),
+    (r"\b(wednesday|wed|budhvar|budhwar)\b|बुधवार|புதன்", 2),
+    (r"\b(thursday|thu|thurs|guruvar|guruwar|brihaspativar)\b|गुरुवार|வியாழன்", 3),
+    (r"\b(friday|fri|shukravar|shukrawar)\b|शुक्रवार|வெள்ளி", 4),
+    (r"\b(saturday|sat|shanivar|shaniwar)\b|शनिवार|சனி", 5),
+    (r"\b(sunday|sun|ravivar|raviwar|itwar|itvaar)\b|रविवार|ஞாயிறு", 6),
+]
+SLOT_WORDS = [
+    (r"\b(morning|mrng|morn|subah|subha|savere|सुबह)\b|सुबह|காலை|காலையில்", "morning"),
+    (r"\b(afternoon|aftn|noon|dopahar|dopehar|lunch ?time)\b|दोपहर|மதியம்|மதியம்", "afternoon"),
+    (r"\b(evening|evng|eve|shaam|sham|night|raat|after office|after work)\b|शाम|रात|மாலை|இரவு|சாயங்காலம்", "evening"),
+]
+
+LANDMARK_SUFFIX = [r"\s+ke\s+(paas|pass|saamne|samne|peeche)$", r"\s*के\s+(पास|सामने|पीछे)$", r"\s*(அருகில்|அருகே|எதிரில்|பக்கத்தில்)$"]
+LANDMARK_PREFIX = [r"^(near|nr\.?|opposite|opp\.?|behind|next to|beside|close to)\s+", r"^landmark\s*(is|:)?\s*", r"^(लैंडमार्क|landmark)\s*[:\-]?\s*"]
+PIN_MARK = r"(pin\s*code|pincode|pin|zip|postal code|पिनकोड|पिन कोड|पिन|பின்கோடு|பின் கோடு|அஞ்சல் குறியீடு)\s*(is|hai|:|-)?\s*"
+PREAMBLE = [
+    r"^(the )?(new |correct |full |right )?address( is|:)?\s*", r"^it'?s\s+", r"^it is\s+", r"^full address\s*:?\s*",
+    r"^(my )?(house|flat) (no|number) is\s+", r"^(naya |sahi )?address\s*(hai|:)?\s*", r"^(पता|नया पता)\s*[:\-]?\s*",
+    r"^(முகவரி)\s*[:\-]?\s*", r"^please (deliver )?(to|at)\s+", r"^deliver (to|at)\s+",
+]
+KNOWN_CITIES = {"mumbai", "delhi", "new delhi", "bengaluru", "bangalore", "pune", "hyderabad", "lucknow", "patna", "chennai",
+                "coimbatore", "jaipur", "kolkata", "gurugram", "gurgaon", "noida", "ahmedabad"}
+OFFTOPIC_PAT = [r"\b(cricket|match|score|weather|movie|ipl|election|joke|song|news|who are you|are you a bot)\b",
+                r"(मैच|क्रिकेट|मौसम|फिल्म)", r"(மேட்ச்|கிரிக்கெட்|வானிலை|படம்)"]
+
+
+def _parse_time_slot(t: str) -> str | None:
+    m = re.search(r"\b(\d{1,2})(?::\d{2})?\s*(am|pm|baje)?\b", t)
+    if not m or not (m.group(2) or "baje" in t):
+        return None
+    h = int(m.group(1))
+    if m.group(2) == "pm" and h < 12:
+        h += 12
+    if m.group(2) is None and h < 8:  # "6 baje" usually means evening
+        h += 12
+    if 7 <= h < 12:
+        return "morning"
+    if 12 <= h < 16:
+        return "afternoon"
+    if 16 <= h <= 23:
+        return "evening"
+    return None
+
+
+def parse_address(text: str) -> tuple[str | None, str | None, str | None, str | None]:
+    """Return (line1, landmark, pincode, city) from a free-text address message."""
+    # Keep the sentence(s) that look like an address: contains a comma list or a digit.
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?।])\s+|[।]", text) if s.strip()]
+    addr_sents = [s for s in sentences if re.search(r"\d", s) or s.count(",") >= 2]
+    if not addr_sents:
+        return None, None, None, None
+    body = " ".join(addr_sents)
+    if ":" in body and body.index(":") < 30:
+        body = body.split(":", 1)[1]
+    body = body.strip().rstrip(".।! ")
+    for p in PREAMBLE:
+        body = re.sub(p, "", body, flags=re.I).strip()
+    parts = [p.strip(" .") for p in body.split(",") if p.strip(" .")]
+    line_parts, landmark, pincode, city = [], None, None, None
+    for part in parts:
+        pl = part.lower()
+        pm = re.search(r"(?<!\d)(\d{5,7})(?!\d)", part)
+        if pm and (re.search(PIN_MARK, pl) or re.fullmatch(r"\s*\d{5,7}\s*", part)):
+            pincode = pm.group(1)
+            rest = re.sub(PIN_MARK, "", re.sub(r"\d{5,7}", "", part), flags=re.I).strip(" -:")
+            if rest and rest.lower() in KNOWN_CITIES:
+                city = rest.title()
+            continue
+        lm = None
+        for p in LANDMARK_PREFIX:
+            if re.search(p, pl):
+                lm = re.sub(p, "", part, flags=re.I).strip()
+                break
+        if lm is None:
+            for p in LANDMARK_SUFFIX:
+                if re.search(p, part, flags=re.I):
+                    lm = re.sub(p, "", part, flags=re.I).strip()
+                    break
+        if lm is not None:
+            landmark = lm
+            continue
+        if pl in KNOWN_CITIES:
+            city = part.title()
+            continue
+        line_parts.append(part)
+    line1 = ", ".join(line_parts) if line_parts else None
+    if line1 and not re.search(r"\d", line1) and len(line_parts) < 2:
+        line1 = None  # "SBI ATM" alone is not a house address
+    return line1, landmark, pincode, city
+
+
+def parse(text: str) -> Parsed:
+    t = norm(text)
+    tl = t.lower()
+    p = Parsed()
+    if _has(tl, STOP_PAT):
+        p.stop = True
+        return p
+    p.abuse = _has(tl, ABUSE_PAT)
+    p.discount = _has(tl, DISCOUNT_PAT)
+    p.human = _has(tl, HUMAN_PAT)
+    p.refuse = _has(tl, REFUSE_PAT)
+    p.prepaid = _has(tl, PREPAID_PAT)
+    p.wants_delivery = _has(tl, WANTS_PAT)
+    p.affirm = _has(tl, AFFIRM_PAT)
+    p.negate = _has(tl, NEGATE_PAT)
+    if p.negate and p.affirm:
+        # "haan sahi hai" vs "nahi, galat" - whichever comes first wins
+        a = min((m.start() for pat in AFFIRM_PAT for m in [re.search(pat, tl)] if m), default=999)
+        n = min((m.start() for pat in NEGATE_PAT for m in [re.search(pat, tl)] if m), default=999)
+        p.affirm, p.negate = a < n, n <= a
+    # Tamil "வேண்டாம்" alone is both refuse and negate; "வேண்டும்" means wants.
+    if p.refuse and p.wants_delivery and not re.search(r"(nahi chahiye|नहीं चाहिए|வேண்டாம்|don'?t want|cancel|रद्द|ரத்து)", tl):
+        p.refuse = False
+    if p.wants_delivery and re.search(r"(nahi chahiye|नहीं चाहिए|don'?t want|do not want|வேண்டாம்|திருப்பி அனுப்ப|वापस|wapas|return it|send it back)", tl):
+        p.wants_delivery = False
+    if _has(tl, NO_CASH_PAT) and p.prepaid:
+        p.prepaid = True
+
+    for pat, off in DAY_WORDS:
+        if re.search(pat, tl):
+            p.day_offset = off
+            break
+    if p.day_offset is None:
+        for pat, wd in WEEKDAYS:
+            if re.search(pat, tl):
+                p.weekday = wd
+                break
+    for pat, slot in SLOT_WORDS:
+        if re.search(pat, tl):
+            p.slot = slot
+            break
+    if p.slot is None:
+        p.slot = _parse_time_slot(tl)
+
+    line1, landmark, pincode, city = parse_address(t)
+    if pincode or (line1 and (landmark or re.search(r"\b(flat|house|plot|h\.? ?no|block|sector|lane|road|street|nagar|colony|apartment|floor)\b", tl))):
+        p.line1, p.landmark, p.pincode, p.city = line1, landmark, pincode, city
+    elif landmark and re.search(r"(landmark|near|ke paas|के पास|அருகில்)", tl):
+        p.landmark = landmark
+    if p.has_address_info and p.slot and not (p.day_offset is not None or p.weekday is not None):
+        # "after 6" inside an address is unlikely; drop time parsing noise from house numbers
+        if _parse_time_slot(tl) and not _has(tl, [pat for pat, _ in SLOT_WORDS]):
+            p.slot = None
+    # A bare number like "411021" or "Sorry, 411021 hai" is a pincode correction.
+    if not p.pincode:
+        m = re.search(r"(?<!\d)(\d{5,7})(?!\d)", t)
+        if m and len(re.sub(r"[^\w]", "", re.sub(r"\d", "", t))) < 25:
+            p.pincode = m.group(1)
+
+    offtopic = _has(tl, OFFTOPIC_PAT)
+    if offtopic and not (p.slot or p.wants_delivery or p.has_address_info or p.refuse or p.prepaid):
+        p.day_offset = p.weekday = None
+    if not (p.actionable or p.affirm or p.negate or p.abuse or p.discount or p.human):
+        p.unknown = True
+        if offtopic:
+            p.notes.append("offtopic")
+    return p

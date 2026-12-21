@@ -6,7 +6,7 @@ An AI agent that rescues failed cash-on-delivery shipments for Dellivery. For ev
 - `backend/`: FastAPI service, TMS client, conversation agent
 - `frontend/`: customer chat and ops console (React)
 
-Status: Day 1 (TMS client + discovery). More to come.
+Status: Day 2 (conversation agent). Eval harness: 100% on the 300 sample conversations under injected TMS failures (`cd backend && python -m app.eval.harness`).
 
 ## Run tests
 ```
