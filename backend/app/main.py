@@ -109,7 +109,8 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
     @app.get("/healthz")
     def healthz():
         t = default_tenant()
-        return {"ok": True, "eval_hooks": settings.eval_hooks_enabled, "llm": svc.llm.enabled, "default_tenant": bool(t)}
+        return {"ok": True, "version": (os.getenv("RENDER_GIT_COMMIT") or "dev")[:7], "eval_hooks": settings.eval_hooks_enabled,
+                "llm": svc.llm.enabled, "voice": svc.voice.enabled, "default_tenant": bool(t)}
 
     # ------------------------------------------------------------ eval hooks
     def eval_guard():
