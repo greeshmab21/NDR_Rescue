@@ -5,6 +5,7 @@ lands on the shipment's timeline.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from typing import Callable
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 
 from .agent.dates import IST
 from .agent.engine import BrandConfig, Engine, WriteResult, new_state
@@ -207,7 +209,9 @@ class Service:
         return WriteResult(True, res)
 
     def _sync_conv(self, conv: Conversation, state: dict) -> None:
-        conv.state = dict(state)
+        # Deep copy + explicit flag: in-place edits of nested JSON are invisible to SQLAlchemy otherwise.
+        conv.state = copy.deepcopy(state)
+        flag_modified(conv, "state")
         conv.status = state["status"]
         conv.stage = state["stage"]
         conv.outcome = state.get("outcome")
@@ -236,7 +240,7 @@ class Service:
                                 reason_code=ndr.get("reason_code"), city=(ndr.get("address") or {}).get("city"),
                                 ndr=ndr, channel=channel, attempted_at=_parse_ts(ndr.get("attempted_at")), created_at=self.clock())
             state = new_state(ndr)
-            conv.state = state
+            conv.state = copy.deepcopy(state)
             s.add(conv)
             s.flush()
             self.timeline(s, conv, "NDR_RECEIVED", reason=ndr.get("reason_code"), attempt_no=ndr.get("attempt_no"),
@@ -264,7 +268,7 @@ class Service:
                 if not text:
                     s.commit()
                     return []
-                state = dict(conv.state)
+                state = copy.deepcopy(conv.state)
                 if conv.human_takeover and state.get("status") != "opted_out":
                     # A person owns the chat; still honour STOP.
                     from .agent.nlu import parse
@@ -305,7 +309,7 @@ class Service:
                 if conv is None:
                     raise NotFound(conv_id)
                 conv.human_takeover = on
-                st = dict(conv.state)
+                st = copy.deepcopy(conv.state)
                 if on:
                     conv.needs_attention = False
                 elif st.get("status") == "handed_off":
@@ -323,7 +327,7 @@ class Service:
                 tenant = s.get(Tenant, conv.tenant_id)
                 res = self._write(s, conv, tenant, action, payload)
                 if res.ok:
-                    st = dict(conv.state)
+                    st = copy.deepcopy(conv.state)
                     st.setdefault("done", []).append(action)
                     st["status"] = {"rto": "rto", "opt_out": "opted_out"}.get(action, "resolved")
                     st["outcome"], st["stage"] = action if action != "address" else "address_update", "closed"
@@ -353,14 +357,14 @@ class Service:
             with self.lock(cid), self.db.Session() as s:
                 conv = s.get(Conversation, cid)
                 if rem is None and now - last_out >= rem_after:
-                    eng = Engine(conv.ndr, dict(conv.state), self._ports(s, conv, s.get(Tenant, conv.tenant_id)), self.brand_config(conv.brand))
+                    eng = Engine(conv.ndr, copy.deepcopy(conv.state), self._ports(s, conv, s.get(Tenant, conv.tenant_id)), self.brand_config(conv.brand))
                     msgs = eng.reminder()
                     self._add_msgs(s, conv, msgs, "bot", "out")
                     conv.reminder_sent_at = now
                     self.timeline(s, conv, "REMINDER_SENT")
                     stats["reminders"] += 1
                 elif rem is not None and now - rem >= hand_after:
-                    st = dict(conv.state)
+                    st = copy.deepcopy(conv.state)
                     phone = (conv.ndr.get("customer") or {}).get("phone")
                     if self.voice.enabled and phone and not st.get("voice_execution_id"):
                         try:
@@ -370,7 +374,8 @@ class Service:
                                 "reason": conv.reason_code, "language": st.get("lang"), "cod_amount": conv.ndr.get("cod_amount"),
                                 "today": now.astimezone(IST).date().isoformat()})
                             st["voice_execution_id"] = ex
-                            conv.state = st
+                            conv.state = copy.deepcopy(st)
+                            flag_modified(conv, "state")
                             self.timeline(s, conv, "VOICE_CALL_PLACED", provider="bolna", execution_id=ex)
                             stats["voice_calls"] = stats.get("voice_calls", 0) + 1
                             s.commit()
@@ -397,7 +402,7 @@ class Service:
                 res = self._attempt(s, conv, row, tenant.api_key)
                 stats["retried"] += 1
                 if res.ok and conv is not None:
-                    st = dict(conv.state)
+                    st = copy.deepcopy(conv.state)
                     st.setdefault("done", []).append(row.action)
                     st["outcome"] = {"address": "address_update"}.get(row.action, row.action)
                     st["status"] = {"rto": "rto", "opt_out": "opted_out"}.get(row.action, "resolved")
@@ -415,7 +420,7 @@ class Service:
         for cid in waiting:
             with self.lock(cid), self.db.Session() as s:
                 conv = s.get(Conversation, cid)
-                st = dict(conv.state)
+                st = copy.deepcopy(conv.state)
                 try:
                     ex = self.voice.get_execution(st["voice_execution_id"])
                 except Exception:  # noqa: BLE001
