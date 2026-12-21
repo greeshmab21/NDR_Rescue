@@ -249,3 +249,11 @@ def test_offtopic_reshows_main_menu():
     _, eng = setup()
     r = chat(eng, "who won the cricket match?")
     assert "1." in r[0][0] and "2." in r[0][0] and "Cancel" in r[0][0]
+
+
+def test_short_english_yes_keeps_conversation_language():
+    from app.agent.lang import detect
+    assert detect("yes") is None
+    assert detect("ok thanks") is None
+    assert detect("yes please deliver tomorrow") == "en"
+    assert detect("haan kal bhej do") == "hinglish"

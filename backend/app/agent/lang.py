@@ -17,6 +17,10 @@ _HINGLISH_WORDS = {
     "ji", "ke", "paas", "ka", "ki", "ko", "nai", "accha", "acha", "aaj", "baar", "pagal", "ho", "le", "lo", "raha",
     "rahi", "hoon", "hu", "hun", "kijiye", "bilkul", "matlab", "yaar", "bhai", "paise", "nakad", "jeeta",
 }
+# Short replies that people type in English whatever language they chat in.
+# On their own they should not switch the conversation language.
+_NEUTRAL = {"yes", "yeah", "yep", "ya", "ok", "okay", "k", "no", "nope", "sure", "done", "thanks", "thank", "u",
+            "fine", "confirm", "confirmed", "correct", "right", "cancel", "stop"}
 _EN_STRONG = {"the", "is", "please", "will", "tomorrow", "want", "deliver", "yes", "it", "my", "you", "i", "can", "and"}
 
 
@@ -28,6 +32,8 @@ def detect(text: str) -> str | None:
         return "hi"
     words = re.findall(r"[a-z]+", text.lower())
     if not words:
+        return None
+    if all(w in _NEUTRAL for w in words):
         return None
     hing = sum(1 for w in words if w in _HINGLISH_WORDS)
     eng = sum(1 for w in words if w in _EN_STRONG)
