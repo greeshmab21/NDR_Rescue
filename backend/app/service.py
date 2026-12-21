@@ -22,6 +22,7 @@ from .config import Settings
 from .db import BrandSetting, Conversation, Database, Message, Tenant, TimelineEvent, TmsWrite, utcnow
 from .tms.client import RetryPolicy, TMSClient, TMSError, idempotency_key
 from .tms.ratelimit import SlidingWindowLimiter
+from .voice import BolnaClient, outcome_from_extraction
 
 log = logging.getLogger("service")
 
@@ -61,6 +62,7 @@ class Service:
         self._locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
         self.listeners: list[Callable[[dict], None]] = []
+        self.voice = BolnaClient()
 
     # ------------------------------------------------------------------ infra
     def client(self, api_key: str) -> TMSClient:
@@ -359,11 +361,31 @@ class Service:
                     stats["reminders"] += 1
                 elif rem is not None and now - rem >= hand_after:
                     st = dict(conv.state)
+                    phone = (conv.ndr.get("customer") or {}).get("phone")
+                    if self.voice.enabled and phone and not st.get("voice_execution_id"):
+                        try:
+                            ex = self.voice.place_call(phone, {
+                                "customer_first_name": ((conv.ndr.get("customer") or {}).get("name") or "").split(" ")[0],
+                                "brand": conv.brand, "item": (conv.ndr.get("items") or [{}])[0].get("name"),
+                                "reason": conv.reason_code, "language": st.get("lang"), "cod_amount": conv.ndr.get("cod_amount"),
+                                "today": now.astimezone(IST).date().isoformat()})
+                            st["voice_execution_id"] = ex
+                            conv.state = st
+                            self.timeline(s, conv, "VOICE_CALL_PLACED", provider="bolna", execution_id=ex)
+                            stats["voice_calls"] = stats.get("voice_calls", 0) + 1
+                            s.commit()
+                            continue
+                        except Exception as e:  # noqa: BLE001
+                            self.timeline(s, conv, "VOICE_CALL_FAILED", error=type(e).__name__)
+                    if st.get("voice_execution_id"):
+                        continue  # waiting for the call result
                     st["status"], st["stage"], st["outcome"] = "handed_off", "human", "no_reply"
                     self._sync_conv(conv, st)
                     self.timeline(s, conv, "HANDED_TO_OPS", reason="no reply after reminder")
                     stats["handoffs"] += 1
                 s.commit()
+        if self.voice.enabled:
+            self._voice_results(stats)
         # Retry queue: same idempotency key, so a retry can never double-book.
         with self.db.Session() as s:
             pending = s.scalars(select(TmsWrite).where(TmsWrite.status == "pending", TmsWrite.attempts < 8).limit(10)).all()
@@ -385,6 +407,44 @@ class Service:
         if any(stats.values()):
             self.emit("tick", **stats)
         return stats
+
+    def _voice_results(self, stats: dict) -> None:
+        with self.db.Session() as s:
+            waiting = [c.id for c in s.scalars(select(Conversation).where(Conversation.status == "active")).all()
+                       if (c.state or {}).get("voice_execution_id") and not (c.state or {}).get("voice_done")]
+        for cid in waiting:
+            with self.lock(cid), self.db.Session() as s:
+                conv = s.get(Conversation, cid)
+                st = dict(conv.state)
+                try:
+                    ex = self.voice.get_execution(st["voice_execution_id"])
+                except Exception:  # noqa: BLE001
+                    continue
+                status = ex.get("status")
+                if status not in ("completed", "call-disconnected", "no-answer", "busy", "failed", "canceled", "error"):
+                    continue
+                if status == "call-disconnected":
+                    continue  # extracted data only arrives at "completed"
+                st["voice_done"] = True
+                mapped = outcome_from_extraction(ex.get("extracted_data"), self.clock().astimezone(IST).date()) if status == "completed" else None
+                self.timeline(s, conv, "VOICE_CALL_RESULT", status=status, outcome=(mapped or ("unclear",))[0],
+                              duration=ex.get("conversation_duration"), cost=ex.get("total_cost"))
+                tenant = s.get(Tenant, conv.tenant_id)
+                if mapped:
+                    action, payload = mapped
+                    res = self._write(s, conv, tenant, action, payload)
+                    if res.ok:
+                        st.setdefault("done", []).append(action)
+                        st["status"] = {"rto": "rto", "opt_out": "opted_out"}.get(action, "resolved")
+                        st["outcome"], st["stage"] = action, "closed"
+                        self._sync_conv(conv, st)
+                        s.commit()
+                        continue
+                st["status"], st["stage"], st["outcome"] = "handed_off", "human", "no_reply"
+                self._sync_conv(conv, st)
+                self.timeline(s, conv, "HANDED_TO_OPS", reason="no reply on chat or voice")
+                stats["handoffs"] += 1
+                s.commit()
 
     def poll(self, tenant: Tenant, max_pages: int | None = None) -> dict:
         """Pull open NDRs page by page (the webhook drops events) and start conversations."""
