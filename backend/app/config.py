@@ -24,6 +24,7 @@ class Settings:
     eval_hooks_enabled: bool = field(default_factory=lambda: _bool("EVAL_HOOKS_ENABLED"))
     worker_enabled: bool = field(default_factory=lambda: _bool("WORKER_ENABLED", True))
     poll_interval_s: int = field(default_factory=lambda: int(os.getenv("POLL_INTERVAL_S", "60")))
+    worker_max_sleep_s: float = field(default_factory=lambda: float(os.getenv("WORKER_MAX_SLEEP_S", "1800")))
     poll_pages_per_tick: int = field(default_factory=lambda: int(os.getenv("POLL_PAGES_PER_TICK", "5")))
     autostart_limit: int = field(default_factory=lambda: int(os.getenv("AUTOSTART_LIMIT", "300")))
     reminder_after_min: float = field(default_factory=lambda: float(os.getenv("REMINDER_AFTER_MIN", "30")))

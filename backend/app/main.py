@@ -108,9 +108,9 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
 
     @app.get("/healthz")
     def healthz():
-        t = default_tenant()
+        # No database call here: the keep-alive ping must not wake the database.
         return {"ok": True, "version": (os.getenv("RENDER_GIT_COMMIT") or "dev")[:7], "eval_hooks": settings.eval_hooks_enabled,
-                "llm": svc.llm.enabled, "voice": svc.voice.enabled, "default_tenant": bool(t)}
+                "llm": svc.llm.enabled, "voice": svc.voice.enabled}
 
     # ------------------------------------------------------------ eval hooks
     def eval_guard():
@@ -327,17 +327,44 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
 
     # ------------------------------------------------------------ worker
     def worker():
-        last_poll = 0.0
+        """Run timers only when something is due, so the database can sleep between them.
+
+        Reminders, hand-offs and write retries run at their due time (or at once when a
+        new message or write wakes the worker). The NDR feed is polled every
+        POLL_INTERVAL_S, backing off to WORKER_MAX_SLEEP_S while it brings nothing new.
+        """
+        poll_every = settings.poll_interval_s
+        next_poll = 0.0
+        next_tick = 0.0
+        tenant_id = None
         while True:
+            woke = svc.wake.is_set()
+            svc.wake.clear()
+            now = time.monotonic()
             try:
-                svc.tick()
-                t = default_tenant()
-                if t and time.monotonic() - last_poll >= settings.poll_interval_s:
-                    last_poll = time.monotonic()
-                    svc.poll(t)
+                if woke or now >= next_tick:
+                    svc.tick()
+                    due = svc.next_due
+                    gap = (due - svc.clock()).total_seconds() if due else settings.worker_max_sleep_s
+                    next_tick = time.monotonic() + min(max(gap, 1.0), settings.worker_max_sleep_s)
+                if now >= next_poll:
+                    started = 0
+                    if tenant_id not in svc._full_tenants:  # a full tenant needs no database or TMS call
+                        if tenant_id is None:
+                            t = default_tenant()
+                            tenant_id = t.id if t else None
+                        else:
+                            with svc.db.Session() as s:
+                                t = s.get(Tenant, tenant_id)
+                        if t is not None:
+                            started = svc.poll(t).get("started", 0)
+                    poll_every = settings.poll_interval_s if started else min(poll_every * 2, settings.worker_max_sleep_s)
+                    next_poll = time.monotonic() + poll_every
             except Exception:  # noqa: BLE001
                 log.exception("worker loop error")
-            time.sleep(5)
+                next_tick = time.monotonic() + 5
+            wait = min(next_tick, next_poll) - time.monotonic()
+            svc.wake.wait(max(wait, 1.0))
 
     @app.on_event("startup")
     def _startup():

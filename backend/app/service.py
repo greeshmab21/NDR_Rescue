@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from .agent.dates import IST
@@ -65,6 +65,18 @@ class Service:
         self._glock = threading.Lock()
         self.listeners: list[Callable[[dict], None]] = []
         self.voice = BolnaClient()
+        # The worker sleeps until the next timer is due so the database can scale to zero.
+        # Anything that creates new timed work (a message, a pending write) sets `wake`.
+        self.wake = threading.Event()
+        self.next_due: datetime | None = None
+        self._full_tenants: set[str] = set()  # tenants that reached AUTOSTART_LIMIT: nothing left to poll
+
+        def _after_commit(session):
+            # Wake only after the commit, so the worker sees the new rows when it looks.
+            if session.info.pop("wake", False):
+                self.wake.set()
+
+        event.listen(db.Session, "after_commit", _after_commit)
 
     # ------------------------------------------------------------------ infra
     def client(self, api_key: str) -> TMSClient:
@@ -127,6 +139,8 @@ class Service:
         if direction == "out" and texts:
             conv.last_outbound_at = now
             conv.first_contact_at = conv.first_contact_at or now
+        if texts:
+            s.info["wake"] = True  # wakes the worker once this session commits
 
     # ------------------------------------------------------------- engine glue
     def _ports(self, s, conv: Conversation, tenant: Tenant):
@@ -171,6 +185,7 @@ class Service:
         if row is not None and row.status == "done":
             self.timeline(s, conv, "WRITE_DEDUPED", action=action, idem_key=key)
             return WriteResult(True, row.result)
+        s.info["wake"] = True
         if row is None:
             row = TmsWrite(tenant_id=tenant.id, conversation_id=conv.id, awb=conv.awb, action=action, payload=payload, idem_key=key)
             s.add(row)
@@ -409,9 +424,35 @@ class Service:
                     self._sync_conv(conv, st)
                     conv.needs_attention = False
             s.commit()
+        self.next_due = self._next_due(now)
         if any(stats.values()):
             self.emit("tick", **stats)
         return stats
+
+    def _next_due(self, now: datetime) -> datetime | None:
+        """When tick() next has something to do, or None if nothing is waiting."""
+        rem_after = timedelta(minutes=self.settings.reminder_after_min)
+        hand_after = timedelta(minutes=self.settings.handoff_after_min)
+        due: list[datetime] = []
+        with self.db.Session() as s:
+            rows = s.execute(select(Conversation.reminder_sent_at, Conversation.last_inbound_at, Conversation.last_outbound_at,
+                                    Conversation.state)
+                             .where(Conversation.status == "active", Conversation.human_takeover.is_(False),
+                                    Conversation.first_contact_at.is_not(None))).all()
+            for rem, last_in, last_out, st in rows:
+                rem, last_in, last_out = _aware(rem), _aware(last_in), _aware(last_out)
+                if not last_out or (last_in is not None and last_in >= last_out):
+                    continue
+                if rem is None:
+                    due.append(last_out + rem_after)
+                elif not (st or {}).get("voice_execution_id"):
+                    due.append(rem + hand_after)
+                elif self.voice.enabled and not (st or {}).get("voice_done"):
+                    due.append(now + timedelta(seconds=30))
+            for upd, attempts in s.execute(select(TmsWrite.updated_at, TmsWrite.attempts)
+                                           .where(TmsWrite.status == "pending", TmsWrite.attempts < 8)).all():
+                due.append((_aware(upd) or now) + timedelta(seconds=30 * (attempts or 0)))
+        return min(due) if due else None
 
     def _voice_results(self, stats: dict) -> None:
         with self.db.Session() as s:
@@ -453,6 +494,8 @@ class Service:
 
     def poll(self, tenant: Tenant, max_pages: int | None = None) -> dict:
         """Pull open NDRs page by page (the webhook drops events) and start conversations."""
+        if tenant.id in self._full_tenants and max_pages is None:
+            return {"seen": 0, "started": 0, "next_page": tenant.poll_page, "full": True}
         client = self.client(tenant.api_key)
         pages = max_pages or self.settings.poll_pages_per_tick
         started = seen = 0
@@ -460,6 +503,9 @@ class Service:
         with self.db.Session() as s:
             total = s.scalar(select(Conversation.id).where(Conversation.tenant_id == tenant.id).limit(1))
             count = len(s.scalars(select(Conversation.id).where(Conversation.tenant_id == tenant.id)).all()) if total else 0
+        if count >= self.settings.autostart_limit:
+            self._full_tenants.add(tenant.id)  # the limit only grows, so stop polling this tenant
+            return {"seen": 0, "started": 0, "next_page": page, "full": True}
         for _ in range(pages):
             try:
                 data = client._request("GET", "/v1/ndr", params={"status": "open", "page": page, "per_page": 50})

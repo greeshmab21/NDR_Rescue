@@ -54,7 +54,7 @@ cp .env.example .env                                      # all values optional;
 cd frontend && npm ci && npx vite build && cd ..
 cd backend && pip install -r requirements.txt
 uvicorn app.main:app --reload                             # console at http://localhost:8000/console
-python -m pytest -q                                       # 72 tests
+python -m pytest -q                                       # 76 tests
 python -m app.eval.harness -v                             # replay the 300 sample conversations
 ```
 On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and starts polling the NDR feed. Use **New test NDR** in the console to create a fresh NDR and open its customer chat.
@@ -73,13 +73,14 @@ All settings come from environment variables (or a local `.env`, see [.env.examp
 | `BOLNA_API_KEY`, `BOLNA_AGENT_ID` | empty | Optional voice fallback |
 | `CONSOLE_TOKEN` | empty | Protect the console |
 | `TMS_RPM`, `AUTOSTART_LIMIT`, `POLL_PAGES_PER_TICK` | `25`, `300`, `5` | Load controls |
+| `POLL_INTERVAL_S`, `WORKER_MAX_SLEEP_S` | `60`, `1800` | NDR feed poll interval, and the longest the worker sleeps when nothing is due |
 
 ## Deploy (free)
 A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The `keepalive` workflow pings `/healthz` every 10 minutes so the free service doesn't sleep. It uses the live URL by default; the repository variable `APP_URL` overrides it.
 
 ### Hosting risks (live link must stay up until 31 Jan)
 - **Render free** sleeps after 15 idle minutes and has a monthly cap on free instance hours. One always-on service fits, but a second free service in the same workspace would not. GitHub can delay scheduled workflows, so a cold start of up to a minute is still possible.
-- **Neon free** has a monthly compute-hours quota. The worker touches the database every few seconds, so the database never scales to zero and could use up the quota before the month ends. Planned fix: let the worker idle the database when nothing is pending.
+- **Neon free** has a monthly compute-hours quota and only counts time the database is awake. The worker now sleeps until a reminder, hand-off or write retry is actually due, the `/healthz` keep-alive never touches the database, polling stops once the auto-start limit is reached (and backs off to every 30 minutes while it finds nothing new), and the app holds no idle connections. So the database can scale to zero whenever nobody is using the app.
 - **GitHub Actions** turns off scheduled workflows after 60 days without repository activity. That is after 31 Jan.
 
 ## Feature status
