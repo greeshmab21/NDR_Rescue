@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { startPolling } from './api.js'
 
 export default function Chat({ id }) {
   const [data, setData] = useState(null)
@@ -12,7 +13,7 @@ export default function Chat({ id }) {
     if (!r.ok) { setErr('This chat link is not valid.'); return }
     setData(await r.json())
   }
-  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t) }, [id])
+  useEffect(() => { load(); return startPolling(load, 3000) }, [id])
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [data?.messages?.length])
 
   const send = async (e) => {

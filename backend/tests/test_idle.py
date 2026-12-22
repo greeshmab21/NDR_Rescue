@@ -52,3 +52,13 @@ def test_poll_stops_once_the_autostart_limit_is_reached(env):
     event.listen(svc.db.engine, "before_cursor_execute", lambda *a, **k: queries.append(1))
     assert svc.poll(t).get("full") is True
     assert queries == []
+
+
+def test_uptime_monitors_can_use_head(env):
+    c, fake, clock, svc = env
+    queries = []
+    event.listen(svc.db.engine, "before_cursor_execute", lambda *a, **k: queries.append(1))
+    assert c.head("/healthz").status_code == 200
+    assert c.head("/").status_code == 200
+    assert c.head("/console").status_code == 200
+    assert queries == []

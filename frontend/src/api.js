@@ -21,3 +21,31 @@ export function subscribe(onEvent) {
 }
 
 export const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+
+// Poll only while someone is looking. A hidden tab, or one nobody has touched for
+// IDLE_MS, stops polling so the server's database can scale to zero. Polling
+// resumes (with an immediate refresh) when the tab is shown or used again.
+const IDLE_MS = 10 * 60 * 1000
+export function startPolling(fn, ms) {
+  let last = Date.now()
+  let timer = null
+  const active = () => document.visibilityState === 'visible' && Date.now() - last < IDLE_MS
+  const tick = () => { if (active()) fn(); else stop() }
+  const start = () => { if (!timer) { timer = setInterval(tick, ms) } }
+  const stop = () => { if (timer) { clearInterval(timer); timer = null } }
+  const wake = () => {
+    const wasIdle = !timer
+    last = Date.now()
+    if (document.visibilityState !== 'visible') return stop()
+    if (wasIdle) { fn(); start() }
+  }
+  const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart', 'focus']
+  events.forEach((e) => window.addEventListener(e, wake, { passive: true }))
+  document.addEventListener('visibilitychange', wake)
+  start()
+  return () => {
+    stop()
+    events.forEach((e) => window.removeEventListener(e, wake))
+    document.removeEventListener('visibilitychange', wake)
+  }
+}

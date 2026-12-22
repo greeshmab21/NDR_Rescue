@@ -107,7 +107,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         code = 404 if exc.status == 404 else 502
         return JSONResponse({"error": "tms_error", "code": exc.code, "detail": exc.message}, status_code=code)
 
-    @app.get("/healthz")
+    @app.api_route("/healthz", methods=["GET", "HEAD"])
     def healthz():
         # No database call here: the keep-alive ping must not wake the database.
         return {"ok": True, "version": (os.getenv("RENDER_GIT_COMMIT") or "dev")[:7], "eval_hooks": settings.eval_hooks_enabled,
@@ -402,7 +402,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
     if dist.exists():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-        @app.get("/{path:path}", include_in_schema=False)
+        @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         def spa(path: str):
             f = dist / path
             if path and f.is_file():

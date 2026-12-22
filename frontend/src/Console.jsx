@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { api, fmtTime, getToken, setToken, subscribe } from './api.js'
+import { api, fmtTime, getToken, setToken, startPolling, subscribe } from './api.js'
 
 const STATUSES = ['active', 'resolved', 'handed_off', 'rto', 'opted_out', 'closed_abuse']
 const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'Hindi', ta: 'Tamil' }
@@ -179,7 +179,7 @@ export default function Console() {
   }, [filters])
   useEffect(() => { load() }, [load])
   useEffect(() => subscribe(() => { clearTimeout(timer.current); timer.current = setTimeout(load, 400) }), [load])
-  useEffect(() => { const t = setInterval(load, 15000); return () => clearInterval(t) }, [load])
+  useEffect(() => startPolling(load, 15000), [load])
 
   const select = (id) => { setSel(id); window.history.replaceState(null, '', `/console?c=${id}`) }
   const newDemo = async () => {
