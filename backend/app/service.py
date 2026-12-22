@@ -295,6 +295,12 @@ class Service:
                 eng = Engine(conv.ndr, state, self._ports(s, conv, tenant), self.brand_config(conv.brand))
                 replies = eng.handle(text)
                 self._add_msgs(s, conv, replies, "bot", "out")
+                if prev_status == "handed_off" and state.get("status") != "handed_off":
+                    # A late reply to a no-reply hand-off: the bot is back, ops no longer needs to act,
+                    # and the reminder cycle starts again.
+                    conv.needs_attention = False
+                    conv.reminder_sent_at = None
+                    self.timeline(s, conv, "CUSTOMER_RETURNED")
                 if state.get("status") != prev_status:
                     self.timeline(s, conv, "STATUS_CHANGED", frm=prev_status, to=state.get("status"), outcome=state.get("outcome"))
                 if state.get("status") == "opted_out" and prev_status != "opted_out":

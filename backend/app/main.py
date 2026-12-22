@@ -1,6 +1,7 @@
 """HTTP API: eval hooks, customer chat, ops console."""
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 
 from . import metrics as M
+from .agent.engine import Engine
 from .agent.safety import mask, mask_phone_for_display
 from .config import Settings, settings as default_settings
 from .db import BrandSetting, Conversation, Database, Message, Tenant, TimelineEvent, TmsWrite
@@ -138,6 +140,14 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         if conv.human_takeover:
             return {"input": "text", "options": [], "quick": []}
         last = msgs[-1] if msgs else None
+        if conv.status == "handed_off" and (conv.outcome or st.get("outcome")) == "no_reply" and last is not None:
+            # No reply before hand-off: offer the usual buttons so a late reply restarts the bot.
+            with svc.db.Session() as s2:
+                eng = Engine(conv.ndr, copy.deepcopy(st), svc._ports(s2, conv, s2.get(Tenant, conv.tenant_id)), svc.brand_config(conv.brand))
+                q = eng.preview_question()
+                mode = eng.s.get("input") or "text"
+            options = [{"n": int(m.group(1)), "label": m.group(2).strip()} for m in re.finditer(r"^\s*([1-9])\.\s+(.+)$", q, re.M)]
+            return {"input": mode if options or mode == "text" else "text", "options": options, "quick": [], "prompt": q}
         if last is None or last.direction != "out":
             return {"input": st.get("input") or "text", "options": [], "quick": []}
         options = [{"n": int(m.group(1)), "label": m.group(2).strip()}

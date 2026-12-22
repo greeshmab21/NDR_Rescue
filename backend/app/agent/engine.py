@@ -157,7 +157,7 @@ class Engine:
             if a.get("line1") and a.get("landmark") is not None and not a.get("pincode"):
                 return self.say("ask_pincode")
             return self.say("ask_address")
-        if s.get("last_menu") == "main" and s["stage"] == "await_reply":
+        if (s.get("last_menu") == "main" or s.get("menu") == "main") and s["stage"] == "await_reply":
             return self._main_question()
         if s["goal"] == "cod_choice":
             return self._main_question()
@@ -215,6 +215,36 @@ class Engine:
                       and a.get("line1") and a.get("landmark") is None else [])
         return msgs
 
+    # ------------------------------------------------------------- late replies
+    def revivable(self) -> bool:
+        """Handed to ops only because the customer never replied: a late reply restarts the bot."""
+        return self.s["status"] == "handed_off" and self.s.get("outcome") == "no_reply"
+
+    def revive(self) -> None:
+        s = self.s
+        s["status"], s["outcome"] = "active", None
+        if s.get("pending"):
+            s["stage"] = "confirm"
+        elif s["goal"] == "address" and "address" not in s["done"]:
+            s["stage"] = "collect"
+        elif (s.get("slot") or {}).get("date") or (s.get("slot") or {}).get("slot"):
+            s["stage"] = "collect"
+        else:
+            s["stage"], s["last_menu"] = "await_reply", "main"
+        if s["stage"] == "confirm":
+            s["menu"] = "confirm"
+        elif s["stage"] == "await_reply":
+            s["menu"] = "main"
+        else:
+            self.current_question()  # sets the menu for the half-filled answer
+
+    def preview_question(self) -> str:
+        """The question a revived chat would ask, without changing anything."""
+        import copy
+        eng = Engine(self.ndr, copy.deepcopy(self.s), self.ports, self.brand)
+        eng.revive()
+        return eng._finish([eng.current_question()])[0]
+
     # ------------------------------------------------------------- main
     def handle(self, text: str) -> list[str]:
         return self._finish(self._handle(text))
@@ -228,6 +258,8 @@ class Engine:
             s["lang"] = lang
         if s["status"] == "opted_out":
             return []
+        if self.revivable():
+            self.revive()
         p = parse(text)
         if p.unknown:
             llm = self.ports.understand(text, self.L, s)

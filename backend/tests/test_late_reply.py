@@ -1,0 +1,63 @@
+"""A chat handed to ops only because the customer never replied comes back to life on a late reply."""
+from datetime import timedelta
+
+from app.db import Conversation
+from tests.test_api import env, say, start  # noqa: F401
+
+
+def handed_off(c, clock):
+    cid = start(c)
+    clock.now += timedelta(minutes=31)
+    c.post("/api/console/tick")          # reminder
+    clock.now += timedelta(minutes=31)
+    assert c.post("/api/console/tick").json()["handoffs"] == 1
+    return cid
+
+
+def test_late_reply_shows_buttons_and_rescues(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = handed_off(c, clock)
+    v = c.get(f"/api/chat/{cid}").json()
+    assert v["status"] == "handed_off" and v["input"] == "choice"
+    assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
+    assert "What would you like to do?" in v["prompt"] or "1. Get it delivered" in v["prompt"]
+    with svc.db.Session() as s:  # looking at the chat changes nothing
+        assert s.get(Conversation, cid).status == "handed_off"
+
+    v = c.post(f"/api/chat/{cid}/messages", json={"text": "1. Get it delivered on a new date"}).json()
+    assert v["status"] == "active" and len(v["options"]) == 4
+    c.post(f"/api/chat/{cid}/messages", json={"text": "2"})
+    c.post(f"/api/chat/{cid}/messages", json={"text": "3"})
+    v = c.post(f"/api/chat/{cid}/messages", json={"text": "1. Yes"}).json()
+    assert v["status"] == "resolved"
+    assert fake.shipments["DLVTEST000000"]["next_attempt"] == {"date": "2026-12-22", "slot": "evening"}
+    with svc.db.Session() as s:
+        conv = s.get(Conversation, cid)
+        assert conv.needs_attention is False
+
+
+def test_taken_over_chat_stays_with_the_person(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = handed_off(c, clock)
+    c.post(f"/api/console/conversations/{cid}/takeover", json={"on": True})
+    v = c.get(f"/api/chat/{cid}").json()
+    assert v["input"] == "text" and v["options"] == []
+    assert say(c, cid, "1") == []
+    assert fake.shipments["DLVTEST000000"]["status"] == "NDR"
+
+
+def test_revived_chat_gets_a_fresh_reminder_cycle(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = handed_off(c, clock)
+    say(c, cid, "1")
+    clock.now += timedelta(minutes=1)
+    assert c.post("/api/console/tick").json()["handoffs"] == 0  # not handed off again straight away
+
+
+def test_reminder_repeats_the_main_options(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = start(c)
+    clock.now += timedelta(minutes=31)
+    c.post("/api/console/tick")
+    v = c.get(f"/api/chat/{cid}").json()
+    assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]

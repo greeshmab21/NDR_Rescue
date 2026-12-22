@@ -54,8 +54,8 @@ export default function Chat({ id }) {
         </div>
       </header>
       <main className="chat-body">
-        {data.messages.map((m, i) => {
-          const isLast = i === data.messages.length - 1
+        {(data.prompt && displayText({ direction: 'out', text: data.prompt }) ? [...data.messages, { id: 'prompt', author: 'bot', direction: 'out', text: data.prompt, at: data.messages.at(-1)?.at || new Date().toISOString() }] : data.messages).map((m, i, all) => {
+          const isLast = i === all.length - 1
           const showOptions = isLast && m.direction === 'out' && data.input === 'choice' && data.options.length > 0
           return (
             <div key={m.id + m.at} className={`bubble ${m.direction === 'in' ? 'me' : 'them'}${showOptions ? ' with-options' : ''}`}>
