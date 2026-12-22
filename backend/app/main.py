@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -380,6 +381,21 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         run = settings.worker_enabled if start_worker is None else start_worker
         if run:
             threading.Thread(target=worker, daemon=True, name="worker").start()
+        if run and settings.public_base_url and settings.self_ping_interval_s > 0:
+            threading.Thread(target=self_ping, daemon=True, name="self-ping").start()
+
+    def self_ping():
+        """Render's free plan sleeps after 15 minutes without inbound traffic, and GitHub's
+        scheduled keep-alive runs are often hours late. Going through the public URL counts
+        as inbound traffic, so this keeps the app awake once it is up. /healthz does not
+        touch the database, so Neon can still scale to zero."""
+        url = settings.public_base_url.rstrip("/") + "/healthz"
+        while True:
+            time.sleep(settings.self_ping_interval_s)
+            try:
+                httpx.get(url, timeout=30)
+            except Exception as e:  # noqa: BLE001
+                log.warning("self-ping failed: %s", type(e).__name__)
 
     # ------------------------------------------------------------ frontend
     dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"

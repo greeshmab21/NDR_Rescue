@@ -33,7 +33,9 @@ class Settings:
     request_budget_s: float = field(default_factory=lambda: float(os.getenv("TMS_REQUEST_BUDGET_S", "60")))
     ops_contact: str = field(default_factory=lambda: os.getenv("OPS_CONTACT", "1800-123-4567"))
     console_token: str | None = field(default_factory=lambda: os.getenv("CONSOLE_TOKEN"))
-    public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", ""))
+    public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL", ""))
+    # Ping our own public URL so a free host doesn't put the app to sleep. 0 turns it off.
+    self_ping_interval_s: float = field(default_factory=lambda: float(os.getenv("SELF_PING_INTERVAL_S", "600")))
     # Price used to report what the LLM *would* cost on a paid tier (INR per 1M tokens).
     llm_inr_per_m_input: float = field(default_factory=lambda: float(os.getenv("LLM_INR_PER_M_INPUT", "8.5")))
     llm_inr_per_m_output: float = field(default_factory=lambda: float(os.getenv("LLM_INR_PER_M_OUTPUT", "34")))

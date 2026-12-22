@@ -73,13 +73,15 @@ All settings come from environment variables (or a local `.env`, see [.env.examp
 | `BOLNA_API_KEY`, `BOLNA_AGENT_ID` | empty | Optional voice fallback |
 | `CONSOLE_TOKEN` | empty | Protect the console |
 | `TMS_RPM`, `AUTOSTART_LIMIT`, `POLL_PAGES_PER_TICK` | `25`, `300`, `5` | Load controls |
+| `SELF_PING_INTERVAL_S` | `600` | Ping our own public URL to stay awake on free hosting (0 turns it off) |
 | `POLL_INTERVAL_S`, `WORKER_MAX_SLEEP_S` | `60`, `1800` | NDR feed poll interval, and the longest the worker sleeps when nothing is due |
 
 ## Deploy (free)
 A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The `keepalive` workflow pings `/healthz` every 10 minutes so the free service doesn't sleep. It uses the live URL by default; the repository variable `APP_URL` overrides it.
 
 ### Hosting risks (live link must stay up until 31 Jan)
-- **Render free** sleeps after 15 idle minutes and has a monthly cap on free instance hours. One always-on service fits, but a second free service in the same workspace would not. GitHub can delay scheduled workflows, so a cold start of up to a minute is still possible.
+- **Render free** sleeps after 15 idle minutes and has a monthly cap on free instance hours. One always-on service fits, but a second free service in the same workspace would not.
+- **Keep-alive.** GitHub ran the 10-minute keep-alive only 3 times in 14 hours on 21-22 Dec (scheduled runs on new repos are often delayed or dropped), and the app fell asleep. So the app now also pings its own public URL (`RENDER_EXTERNAL_URL`) every 10 minutes, which keeps it awake once it is up. For a third layer that can also wake it after a restart, add a free external monitor (UptimeRobot or cron-job.org) on `/healthz` every 5 minutes.
 - **Neon free** has a monthly compute-hours quota and only counts time the database is awake. The worker now sleeps until a reminder, hand-off or write retry is actually due, the `/healthz` keep-alive never touches the database, polling stops once the auto-start limit is reached (and backs off to every 30 minutes while it finds nothing new), and the app holds no idle connections. So the database can scale to zero whenever nobody is using the app.
 - **GitHub Actions** turns off scheduled workflows after 60 days without repository activity. That is after 31 Jan.
 
