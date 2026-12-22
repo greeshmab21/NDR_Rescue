@@ -21,6 +21,13 @@ _HINGLISH_WORDS = {
 # On their own they should not switch the conversation language.
 _NEUTRAL = {"yes", "yeah", "yep", "ya", "ok", "okay", "k", "no", "nope", "sure", "done", "thanks", "thank", "u",
             "fine", "confirm", "confirmed", "correct", "right", "cancel", "stop"}
+# Romanised Tamil ("naalai evening deliver pannunga"). Replies go out in Tamil script.
+_TANGLISH_WORDS = {
+    "naalai", "nalai", "naalaiku", "nalaiku", "naalaikku", "nalaikku", "innaiku", "inniku", "aamaa", "aama", "aamam",
+    "sari", "seri", "illa", "illai", "vendam", "venda", "venum", "pannunga", "panunga", "anuppunga", "anupunga",
+    "kodunga", "kudunga", "vaanga", "enna", "epdi", "eppo", "romba", "nandri", "kaalai", "maalai", "madhiyam",
+    "veetla", "veettula", "irukken", "illainga", "sollunga", "theriyala", "vanakkam",
+}
 _EN_STRONG = {"the", "is", "please", "will", "tomorrow", "want", "deliver", "yes", "it", "my", "you", "i", "can", "and"}
 
 
@@ -35,7 +42,10 @@ def detect(text: str) -> str | None:
         return None
     if all(w in _NEUTRAL for w in words):
         return None
+    tang = sum(1 for w in words if w in _TANGLISH_WORDS)
     hing = sum(1 for w in words if w in _HINGLISH_WORDS)
+    if tang and tang >= hing:
+        return "ta"
     eng = sum(1 for w in words if w in _EN_STRONG)
     if hing >= 2 or (hing >= 1 and hing > eng):
         return "hinglish"

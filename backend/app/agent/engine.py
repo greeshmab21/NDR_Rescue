@@ -26,7 +26,7 @@ log = logging.getLogger("agent")
 TERMINAL = {"rto", "opted_out", "closed_abuse"}
 
 _DIGITS = str.maketrans("०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯", "01234567890123456789")
-_CHOICE = re.compile(r"^\s*(?:option|opt|no\.?|number|#)?\s*([1-9])\s*[.)]?\s*$", re.I)
+_CHOICE = re.compile(r"^\s*(?:option|opt|no\.?|number|num|choice|day|date|slot|time|#)?\s*(?:no\.?|number|#)?\s*([1-9])\s*(?:st|nd|rd|th)?\s*[.)]?\s*(?:please|pls|plz)?\s*[.!]?\s*$", re.I)
 
 
 def parse_choice(text: str) -> int | None:
@@ -95,6 +95,7 @@ class Engine:
         self.s = state
         self.ports = ports
         self.brand = brand or BrandConfig()
+        self._last_text = ""
 
     # ------------------------------------------------------------- helpers
     @property
@@ -156,6 +157,11 @@ class Engine:
             return self.opener()[0].split("\n", 1)[-1]
         if s["goal"] == "cod_choice":
             return self.say("ask_cod_choice")
+        draft = s.get("slot") or {}
+        if draft.get("date") and not draft.get("slot"):
+            return self.say("ask_slot", date=fmt_date(date.fromisoformat(draft["date"]), self.L), slots=self._slot_menu())
+        if draft.get("slot") and not draft.get("date"):
+            return self.say("ask_day", slot=fmt_slot(draft["slot"], self.L), options=self._day_menu())
         return self.say("ask_day_slot", options=self._day_menu())
 
     # ------------------------------------------------------------- opener
@@ -176,6 +182,7 @@ class Engine:
     def handle(self, text: str) -> list[str]:
         s = self.s
         s["inbound"] += 1
+        self._last_text = text
         lang = detect(text)
         if lang and lang in self.brand.languages:
             s["lang"] = lang
@@ -205,6 +212,8 @@ class Engine:
         menu = s.get("menu")
         s["menu"] = None  # a handler that shows a menu sets it again
         s["last_menu"] = menu
+        if p.identity and not p.actionable and choice is None:
+            return [self.say("identity", question=self.current_question())]
         if choice is not None and menu and not (s["stage"] == "confirm" and s["pending"]):
             return self._menu_choice(menu, choice)
 
@@ -214,6 +223,7 @@ class Engine:
             p.refuse = False  # "discount do warna nahi chahiye" is not a firm refusal
             if not (p.has_slot_info or p.has_address_info or p.prepaid):
                 s["unknown_count"] = 0
+                s["menu"] = menu  # the numbered options shown before still apply
                 return replies
 
         if s["stage"] == "confirm" and s["pending"]:
@@ -297,11 +307,11 @@ class Engine:
         if s["stage"] == "offer_slot" and (p.negate or p.affirm):
             s["stage"] = "closed"
             return [self.say("closing_thanks")] if p.negate else [self.say("ask_day_slot", options=self._day_menu())]
-        if p.affirm and need_address:
+        if need_address and (p.affirm or re.search(r"(address|addr|pata|पता|முகவரி|location)", self._last_text, re.I)):
             return [self.say("ask_address")]
         # Nothing usable: steer back to the delivery.
         s["unknown_count"] += 1
-        if "offtopic" in p.notes or s["unknown_count"] == 1:
+        if "offtopic" in p.notes:
             return [self.say("redirect", question=self.current_question())]
         return [self.say("not_understood", question=self.current_question())]
 

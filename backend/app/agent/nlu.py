@@ -21,6 +21,7 @@ class Parsed:
     prepaid: bool = False
     wants_delivery: bool = False
     human: bool = False
+    identity: bool = False             # "who is this?", "is this a scam?"
     day_offset: int | None = None
     weekday: int | None = None
     slot: str | None = None
@@ -50,6 +51,34 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", t)
 
 
+# Words worth correcting when misspelled ("tomorow evning", "cancell", "wednsday afternon").
+_VOCAB = ["tomorrow", "today", "morning", "afternoon", "evening", "monday", "tuesday", "wednesday", "thursday",
+          "friday", "saturday", "sunday", "cancel", "deliver", "delivery", "refund", "discount", "address",
+          "landmark", "pincode", "payment", "online", "please", "correct", "order", "return", "unsubscribe"]
+_KEEP = set(_VOCAB) | {"never", "evenings", "orders", "money", "mornings", "corrected", "delivered", "cancelled",
+                       "canceled", "returned", "someday", "sundays", "address", "addresses", "online"}
+
+
+def fix_typos(text_l: str) -> str:
+    """Collapse stretched letters ("yesss", "pleaseee") and snap misspelled key words to the
+    closest known word. Only Latin words of 5+ letters are touched, and only when one known
+    word is clearly closest, so Hinglish words and names are left alone."""
+    import difflib
+
+    def fix(m: re.Match) -> str:
+        w = m.group(0)
+        short = re.sub(r"(.)\1+", r"\1", w)             # yess / yesss -> yes, okk -> ok
+        if short != w and short in ("yes", "ok", "okay", "no", "nope", "sure", "yup", "yep"):
+            return short
+        w = re.sub(r"(.)\1{2,}", r"\1", w)              # pleaseee -> please
+        if len(w) < 5 or w in _KEEP or any(re.fullmatch(re.escape(v) + r"(s|es|ed|d|ing|er|ers|ies|y|ly|led|ling)", w) for v in _VOCAB):
+            return w  # "ordered", "delivered", "evenings" are real words, not typos
+        best = difflib.get_close_matches(w, _VOCAB, n=1, cutoff=0.8)
+        return best[0] if best else w
+
+    return re.sub(r"[a-z]+", fix, text_l)
+
+
 def _has(text_l: str, patterns) -> bool:
     return any(re.search(p, text_l) for p in patterns)
 
@@ -69,24 +98,30 @@ STOP_PAT = [
 ]
 
 AFFIRM_PAT = [
-    r"^\s*(yes|yeah|yep|yup|ok|okay|sure|correct|right|confirm(ed)?|done|fine|perfect|go ahead)\b",
+    r"^\s*(yes|yeah|yep|yup|yea|yah|ya|yaa|ok|okay|okk|okey|k|sure|correct|right|confirm(ed)?|done|fine|perfect|go ahead)\b",
+    r"^\s*(👍|👌|✅|✔)",
     r"\b(yes,? (correct|right|please|that'?s right)|that'?s (correct|right)|sounds good)\b",
     r"^\s*(haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|kar do|kardo)\b",
     r"\b(sahi hai|theek hai|thik hai|haan sahi)\b",
     r"^\s*(हाँ|हां|हा|जी|ठीक|सही|बिल्कुल)",
     r"(सही है|ठीक है)",
     r"^\s*(ஆம்|ஆமா|சரி|ஓகே|ok)",
+    r"^\s*(aamaa|aama|aamam|ama|sari|seri|sariyaana)\b",
     r"(சரி\s*$|சரியானது)",
 ]
 NEGATE_PAT = [
     r"^\s*(no|nope|nah|not correct|wrong|incorrect)\b",
+    r"^\s*(👎|❌)",
     r"^\s*(nahi|nahin|nhi|na|galat)\b",
     r"^\s*(नहीं|ना|गलत)",
     r"^\s*(இல்லை|வேண்டாம்|தவறு)",
+    r"^\s*(illa|illai|ille|thappu)\b",
 ]
 
 ABUSE_PAT = [
-    r"\b(worst|go to hell|hell|hate you|idiot|idiots|stupid|useless|nonsense|bloody|shut up|fool|fools|moron|bastard|damn|rubbish|pathetic|scam|fraud|f\*+|fuck\w*|shit)\b",
+    r"\b(worst|go to hell|hell|hate you|idiot|idiots|stupid|useless|nonsense|bloody|shut up|fool|fools|moron|bastard|damn|rubbish|pathetic|fuck\w*|shit|bullshit)\b",
+    r"\bf[\*#@%$]{2,}",  # masked profanity like "f***"
+    r"\b(chutiya|chutiye|chutia|madarchod|behenchod|bhenchod|bsdk|bhosdike|kutte|kutta|kamina|saala|saale)\b",
     r"\b(pagal|bewakoof|bakwas|bakwaas|chup|harami|kamine|kameene|ullu|gadha|bekaar|bekar|tang mat)\b",
     r"(बेकार|पागल|बकवास|बेवकूफ|परेशान मत|चुप|हरामी|उल्लू|घटिया|भाड़ में)",
     r"(பயனற்ற|முட்டாள|தொல்லை|லூசு|போடா|மோசமான)",
@@ -105,6 +140,7 @@ REFUSE_PAT = [
     r"\b(order (hi )?nahi? kiya|maine order nahi|nahi chahiye|nahin chahiye|nhi chahiye|cancel kar|wapas le ja|wapas bhej|mat bhejo)\b",
     r"(ऑर्डर नहीं किया|आर्डर नहीं किया|नहीं चाहिए|रद्द|वापस ले|वापस भेज|कैंसल)",
     r"(ஆர்டர் செய்யவில்லை|வேண்டாம்|ரத்து|திருப்பி அனுப்ப|கேன்சல்)",
+    r"\b(vendam|venda|veandam|thiruppi anuppunga)\b",
 ]
 
 PREPAID_PAT = [
@@ -120,6 +156,7 @@ WANTS_PAT = [
     r"\b(haan chahiye|chahiye|bhej do|bhejo|le lunga|le lungi|aa jao|aa jaiye)\b",
     r"(चाहिए|भेज दीजिए|आ जाइए|ले लूँगा|ले लूंगा)",
     r"(வேண்டும்|அனுப்புங்கள்|வாருங்கள்|கொண்டு வாருங்கள்)",
+    r"\b(venum|vennum|anuppunga|anupunga|kondu vaanga|deliver pannunga|deliver panunga|kudunga|kodunga)\b",
 ]
 
 HUMAN_PAT = [r"\b(talk to (a )?(human|person|agent|someone)|call me|customer care|real person|executive)\b",
@@ -131,13 +168,16 @@ DAY_WORDS = [
     (r"\b(parso|parson|parsoon)\b", 2),
     (r"परसों|परसो", 2),
     (r"நாளை மறுநாள்|நாளைமறுநாள்|நாளன்னைக்கு|நாளை மறு நாள்", 2),
+    (r"\b(naalanniku|nalanniku|naala marunaal|nalai marunal)\b", 2),
     (r"\b(tomorrow|tmrw|tmr|tomm?orow|next day)\b", 1),
     (r"\b(kal)\b", 1),
     (r"कल", 1),
     (r"நாளை|நாளைக்கு", 1),
+    (r"\b(naalai|nalai|naalaiku|nalaiku|naalaikku|nalaikku|naleku)\b", 1),
     (r"\b(today|tonight|aaj|aj)\b", 0),
     (r"आज", 0),
     (r"இன்று|இன்னைக்கு", 0),
+    (r"\b(innaiku|inniku|innaikku|indru)\b", 0),
 ]
 WEEKDAYS = [
     (r"\b(monday|mon|somvar|somwar)\b|सोमवार|திங்கள்", 0),
@@ -149,9 +189,9 @@ WEEKDAYS = [
     (r"\b(sunday|sun|ravivar|raviwar|itwar|itvaar)\b|रविवार|ஞாயிறு", 6),
 ]
 SLOT_WORDS = [
-    (r"\b(morning|mrng|morn|subah|subha|savere|सुबह)\b|सुबह|காலை|காலையில்", "morning"),
-    (r"\b(afternoon|aftn|noon|dopahar|dopehar|lunch ?time)\b|दोपहर|மதியம்|மதியம்", "afternoon"),
-    (r"\b(evening|evng|eve|shaam|sham|night|raat|after office|after work)\b|शाम|रात|மாலை|இரவு|சாயங்காலம்", "evening"),
+    (r"\b(morning|mrng|morn|subah|subha|savere|सुबह)\b|सुबह|காலை|காலையில்|\b(kaalai|kalai|kaalaila)\b", "morning"),
+    (r"\b(afternoon|aftn|noon|dopahar|dopehar|lunch ?time)\b|दोपहर|மதியம்|\b(madhiyam|mathiyam|madhyanam)\b", "afternoon"),
+    (r"\b(evening|evng|eve|shaam|sham|night|raat|after office|after work)\b|शाम|रात|மாலை|இரவு|சாயங்காலம்|\b(maalai|malai|saayangaalam|sayangalam)\b", "evening"),
 ]
 
 LANDMARK_SUFFIX = [r"\s+ke\s+(paas|pass|saamne|samne|peeche)$", r"\s*के\s+(पास|सामने|पीछे)$", r"\s*(அருகில்|அருகே|எதிரில்|பக்கத்தில்)$"]
@@ -164,7 +204,9 @@ PREAMBLE = [
 ]
 KNOWN_CITIES = {"mumbai", "delhi", "new delhi", "bengaluru", "bangalore", "pune", "hyderabad", "lucknow", "patna", "chennai",
                 "coimbatore", "jaipur", "kolkata", "gurugram", "gurgaon", "noida", "ahmedabad"}
-OFFTOPIC_PAT = [r"\b(cricket|match|score|weather|movie|ipl|election|joke|song|news|who are you|are you a bot)\b",
+IDENTITY_PAT = [r"\b(who (are|r) (you|u)|who is this|who'?s this|is this (a )?(scam|fraud|fake|real|genuine|legit)|scam|fraud|fake|are you a bot|is this a bot|kaun (ho|hai|bol))\b",
+                r"(आप कौन|कौन बोल|कौन है|फ़्रॉड|फ्रॉड|धोखा)", r"(நீங்கள் யார்|யார் நீங்க|யார் பேசுவது|மோசடி)"]
+OFFTOPIC_PAT = [r"\b(cricket|match|score|weather|movie|ipl|election|joke|song|news)\b",
                 r"(मैच|क्रिकेट|मौसम|फिल्म)", r"(மேட்ச்|கிரிக்கெட்|வானிலை|படம்)"]
 
 
@@ -199,6 +241,12 @@ def parse_address(text: str) -> tuple[str | None, str | None, str | None, str | 
     body = body.strip().rstrip(".।! ")
     for p in PREAMBLE:
         body = re.sub(p, "", body, flags=re.I).strip()
+    if "," not in body:
+        # "flat 12 sunshine apts mg road near city mall 400013": no commas, so split it ourselves
+        m = re.search(r"\s+(?:pin\s*code|pincode|pin)?\s*:?\s*(\d{5,7})\s*$", body, flags=re.I)
+        if m:
+            body = body[: m.start()] + ", " + m.group(1)
+        body = re.sub(r"\s+(near|nr\.?|opposite|opp\.?|behind|next to|beside|close to)\s+", r", \1 ", body, count=1, flags=re.I)
     parts = [p.strip(" .") for p in body.split(",") if p.strip(" .")]
     line_parts, landmark, pincode, city = [], None, None, None
     for part in parts:
@@ -235,7 +283,7 @@ def parse_address(text: str) -> tuple[str | None, str | None, str | None, str | 
 
 def parse(text: str) -> Parsed:
     t = norm(text)
-    tl = t.lower()
+    tl = fix_typos(t.lower())
     p = Parsed()
     if _has(tl, STOP_PAT):
         p.stop = True
@@ -243,6 +291,7 @@ def parse(text: str) -> Parsed:
     p.abuse = _has(tl, ABUSE_PAT)
     p.discount = _has(tl, DISCOUNT_PAT)
     p.human = _has(tl, HUMAN_PAT)
+    p.identity = _has(tl, IDENTITY_PAT)
     p.refuse = _has(tl, REFUSE_PAT)
     p.prepaid = _has(tl, PREPAID_PAT)
     p.wants_delivery = _has(tl, WANTS_PAT)
@@ -295,7 +344,7 @@ def parse(text: str) -> Parsed:
     offtopic = _has(tl, OFFTOPIC_PAT)
     if offtopic and not (p.slot or p.wants_delivery or p.has_address_info or p.refuse or p.prepaid):
         p.day_offset = p.weekday = None
-    if not (p.actionable or p.affirm or p.negate or p.abuse or p.discount or p.human):
+    if not (p.actionable or p.affirm or p.negate or p.abuse or p.discount or p.human or p.identity):
         p.unknown = True
         if offtopic:
             p.notes.append("offtopic")

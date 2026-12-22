@@ -227,6 +227,12 @@ T: dict[str, dict[str, str]] = {
         "hi": "मैं सिर्फ़ आपकी {brand} डिलीवरी में मदद कर सकता हूँ। {question}",
         "ta": "உங்கள் {brand} டெலிவரிக்கு மட்டுமே என்னால் உதவ முடியும். {question}",
     },
+    "identity": {
+        "en": "This is Dellivery, the delivery partner for your {brand} order. We will never ask for an OTP, password or card details here. {question}",
+        "hinglish": "Hum Dellivery hain, aapke {brand} order ke delivery partner. Hum yahan kabhi OTP, password ya card details nahi maangte. {question}",
+        "hi": "हम Dellivery हैं, आपके {brand} ऑर्डर के डिलीवरी पार्टनर। हम यहाँ कभी OTP, पासवर्ड या कार्ड की जानकारी नहीं माँगते। {question}",
+        "ta": "நாங்கள் Dellivery, உங்கள் {brand} ஆர்டரின் டெலிவரி பார்ட்னர். இங்கே OTP, கடவுச்சொல் அல்லது கார்டு விவரங்களை ஒருபோதும் கேட்க மாட்டோம். {question}",
+    },
     "abuse_close": {
         "en": "I'm sorry for the trouble. I'll close this chat now. If you need help with this order, our support team is available at {ops_contact}.",
         "hinglish": "Pareshani ke liye maafi chahte hain. Main yeh chat band kar raha hoon. Is order mein madad chahiye toh hamari support team se {ops_contact} par baat kar sakte hain.",
