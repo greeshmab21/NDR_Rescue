@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from pathlib import Path
@@ -129,6 +130,23 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         return {"messages": [{"text": t} for t in replies]}
 
     # ------------------------------------------------------------ customer chat
+    def _reply_ui(conv: Conversation, msgs: list) -> dict:
+        """What the customer can do next: tap one of the numbered options in the last bot
+        message ("choice"), type an address or pincode ("text"), or nothing ("none").
+        The buttons are read from the message itself, so text and buttons always match."""
+        st = conv.state or {}
+        if conv.human_takeover:
+            return {"input": "text", "options": [], "quick": []}
+        last = msgs[-1] if msgs else None
+        if last is None or last.direction != "out":
+            return {"input": st.get("input") or "text", "options": [], "quick": []}
+        options = [{"n": int(m.group(1)), "label": m.group(2).strip()}
+                   for m in re.finditer(r"^\s*([1-9])\.\s+(.+)$", last.text, re.M)]
+        mode = st.get("input") or ("choice" if options else "text")
+        if mode == "choice" and not options:
+            mode = "text"  # never leave the customer with no way to answer
+        return {"input": mode, "options": options if mode == "choice" else [], "quick": st.get("quick") or []}
+
     def _chat_view(conv_id: str):
         with svc.db.Session() as s:
             conv = s.get(Conversation, conv_id)
@@ -138,7 +156,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
             items = (conv.ndr.get("items") or [{}])
             return {
                 "conversation_id": conv.id, "brand": conv.brand, "item": items[0].get("name"), "awb": conv.awb,
-                "status": conv.status, "language": conv.language,
+                "status": conv.status, "language": conv.language, **_reply_ui(conv, msgs),
                 "messages": [{"id": m.id, "author": m.author, "direction": m.direction, "text": m.text,
                               "at": m.created_at.isoformat()} for m in msgs],
             }

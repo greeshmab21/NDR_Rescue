@@ -29,8 +29,12 @@ _DIGITS = str.maketrans("०१२३४५६७८९௦௧௨௩௪௫௬௭�
 _CHOICE = re.compile(r"^\s*(?:option|opt|no\.?|number|num|choice|day|date|slot|time|#)?\s*(?:no\.?|number|#)?\s*([1-9])\s*(?:st|nd|rd|th)?\s*[.)]?\s*(?:please|pls|plz)?\s*[.!]?\s*$", re.I)
 
 
+_TAPPED = re.compile(r"^\s*([1-9])\.\s+\S")  # a tapped option arrives as "2. Cancel the order"
+
+
 def parse_choice(text: str) -> int | None:
-    m = _CHOICE.match((text or "").translate(_DIGITS))
+    t = (text or "").translate(_DIGITS)
+    m = _CHOICE.match(t) or _TAPPED.match(t)
     return int(m.group(1)) if m else None
 
 _FORMAL_EN = [("Hi ", "Dear "), ("Great. ", "Thank you. "), ("Done. ", "This is now complete. "), ("No problem. ", "Certainly. "),
@@ -154,9 +158,9 @@ class Engine:
                 return self.say("ask_pincode")
             return self.say("ask_address")
         if s.get("last_menu") == "main" and s["stage"] == "await_reply":
-            return self.opener()[0].split("\n", 1)[-1]
+            return self._main_question()
         if s["goal"] == "cod_choice":
-            return self.say("ask_cod_choice")
+            return self._main_question()
         draft = s.get("slot") or {}
         if draft.get("date") and not draft.get("slot"):
             return self.say("ask_slot", date=fmt_date(date.fromisoformat(draft["date"]), self.L), slots=self._slot_menu())
@@ -165,21 +169,57 @@ class Engine:
         return self.say("ask_day_slot", options=self._day_menu())
 
     # ------------------------------------------------------------- opener
-    def opener(self) -> list[str]:
+    def _opener_text(self) -> str:
         reason = self.ndr.get("reason_code", "CUSTOMER_NOT_REACHABLE")
-        key = f"open_{reason}"
         if reason != "ADDRESS_ISSUE":
             self.s["menu"] = "main"
         try:
-            return [self.say(key)]
+            return self.say(f"open_{reason}")
         except KeyError:
-            return [self.say("open_CUSTOMER_NOT_REACHABLE")]
+            return self.say("open_CUSTOMER_NOT_REACHABLE")
+
+    def _main_question(self) -> str:
+        """The numbered main options without the greeting."""
+        return self._opener_text().split("\n", 1)[-1]
+
+    def opener(self) -> list[str]:
+        return self._finish([self._opener_text()])
 
     def reminder(self) -> list[str]:
-        return [self.say("reminder")]
+        s = self.s
+        msg = self.say("reminder")
+        if s["status"] == "active":
+            msg += "\n\n" + self.current_question()
+        return self._finish([msg])
+
+    # ------------------------------------------------------------- answer shape
+    def _finish(self, msgs: list[str]) -> list[str]:
+        """Make sure every question ends with numbered options the customer can tap, and
+        record whether the chat page should show buttons ("choice"), a text box ("text",
+        for an address or pincode) or nothing ("none", the chat is over)."""
+        s = self.s
+        address_open = s["goal"] == "address" and "address" not in s["done"]
+        if s["status"] in TERMINAL or s["status"] in ("handed_off", "opted_out") or (s["stage"] == "closed"):
+            s["menu"], s["input"] = None, "none"
+        elif s["stage"] == "confirm" and s["pending"]:
+            s["menu"], s["input"] = "confirm", "choice"
+            yes_no = render("yes_no", self.L)
+            if msgs and not msgs[-1].endswith(yes_no):
+                msgs[-1] = msgs[-1] + "\n" + yes_no
+        elif s.get("menu"):
+            s["input"] = "choice"
+        else:
+            s["input"] = "text"  # an address, landmark or pincode is typed
+        a = s.get("addr") or {}
+        s["quick"] = ([render("no_landmark", self.L)] if s["input"] == "text" and address_open and s["landmark_asked"]
+                      and a.get("line1") and a.get("landmark") is None else [])
+        return msgs
 
     # ------------------------------------------------------------- main
     def handle(self, text: str) -> list[str]:
+        return self._finish(self._handle(text))
+
+    def _handle(self, text: str) -> list[str]:
         s = self.s
         s["inbound"] += 1
         self._last_text = text
@@ -214,7 +254,13 @@ class Engine:
         s["last_menu"] = menu
         if p.identity and not p.actionable and choice is None:
             return [self.say("identity", question=self.current_question())]
-        if choice is not None and menu and not (s["stage"] == "confirm" and s["pending"]):
+        if menu == "confirm" and choice is not None and s["stage"] == "confirm" and s["pending"]:
+            if choice in (1, 2):
+                p = Parsed(affirm=choice == 1, negate=choice == 2)
+            else:
+                s["menu"] = "confirm"
+                return [self.say("not_understood", question=self._confirm_text())]
+        elif choice is not None and menu and not (s["stage"] == "confirm" and s["pending"]):
             return self._menu_choice(menu, choice)
 
         replies: list[str] = []
@@ -224,7 +270,10 @@ class Engine:
             if not (p.has_slot_info or p.has_address_info or p.prepaid):
                 s["unknown_count"] = 0
                 s["menu"] = menu  # the numbered options shown before still apply
-                return replies
+                if s["stage"] == "confirm" and s["pending"]:
+                    return [replies[0] + "\n" + self._confirm_text()]
+                q = self._main_question() if menu in (None, "main") and s["goal"] != "address" else self.current_question()
+                return [replies[0] + "\n" + q]
 
         if s["stage"] == "confirm" and s["pending"]:
             changed = p.has_slot_info or p.has_address_info or p.refuse or p.prepaid
@@ -236,7 +285,14 @@ class Engine:
                 if pending == "rto":
                     s["goal"] = "reattempt"
                     return replies + [self.say("ask_day_slot", options=self._day_menu())]
-                return replies + [self.say("what_to_change")]
+                if pending == "address":
+                    s["addr"], s["landmark_asked"] = {}, False
+                    return replies + [self.say("what_to_change") + " " + self.say("ask_address")]
+                if pending == "reattempt":
+                    s["slot"] = {}
+                    return replies + [self.say("what_to_change") + "\n" + self.say("ask_day_slot", options=self._day_menu())]
+                s["goal"] = "cod_choice" if self.ndr.get("reason_code") == "COD_NOT_READY" else s["goal"]
+                return replies + [self.say("what_to_change") + "\n" + self._main_question()]
             if not changed and not p.negate:
                 if p.wants_delivery and s["pending"]["action"] == "rto":
                     s["pending"], s["stage"], s["goal"] = None, "collect", "reattempt"
@@ -261,9 +317,12 @@ class Engine:
                     return self._route(Parsed(refuse=True))
                 return self._route(Parsed(prepaid=True))
             s["menu"] = "main"
-            return [self.say("not_understood", question=self.opener()[0].split("\n", 1)[-1])]
+            return [self.say("not_understood", question=self._main_question())]
         if menu == "day":
             dates = s.get("menu_dates") or []
+            if s["stage"] == "offer_slot" and n == len(dates) + 1:
+                s["stage"] = "closed"
+                return [self.say("closing_thanks")]
             if 1 <= n <= len(dates):
                 s["slot"]["date"] = dates[n - 1]
                 return self._slot_flow(Parsed())
@@ -445,7 +504,9 @@ class Engine:
                 s["goal"] = "reattempt"
                 return self._slot_flow(Parsed())
             s["goal"], s["stage"] = "reattempt", "offer_slot"
-            return [self.say("address_done_offer_slot", options=self._day_menu())]
+            menu = self._day_menu()
+            n = len(self.s["menu_dates"]) + 1
+            return [self.say("address_done_offer_slot", options=menu + f"\n{n}. " + render("no_thanks", self.L))]
         if act == "prepaid":
             s["status"], s["stage"], s["outcome"] = "resolved", "closed", "prepaid"
             link = (res.result or {}).get("payment_link") or "the link we'll send by SMS"

@@ -87,10 +87,10 @@ T: dict[str, dict[str, str]] = {
     },
     # ------------------------------------------------------------ re-attempt
     "ask_day_slot": {
-        "en": "Which day should we deliver? Reply with a number:\n{options}\nOr just type a day and time, like \"tomorrow evening\".",
-        "hinglish": "Kis din deliver karein? Number likhiye:\n{options}\nYa seedha din aur time likhiye, jaise \"kal shaam\".",
-        "hi": "किस दिन डिलीवर करें? नंबर लिखिए:\n{options}\nया सीधे दिन और समय लिखिए, जैसे \"कल शाम\"।",
-        "ta": "எந்த நாள் டெலிவரி செய்யலாம்? எண்ணை அனுப்புங்கள்:\n{options}\nஅல்லது நாள், நேரத்தை எழுதுங்கள், உதாரணம் \"நாளை மாலை\".",
+        "en": "Which day should we deliver? Reply with a number:\n{options}",
+        "hinglish": "Kis din deliver karein? Number likhiye:\n{options}",
+        "hi": "किस दिन डिलीवर करें? नंबर लिखिए:\n{options}",
+        "ta": "எந்த நாள் டெலிவரி செய்யலாம்? எண்ணை அனுப்புங்கள்:\n{options}",
     },
     "ask_slot": {
         "en": "{date}. What time suits you? Reply with a number:\n{slots}",
@@ -105,16 +105,16 @@ T: dict[str, dict[str, str]] = {
         "ta": "{slot} நேரத்திற்கு எந்த நாள்? எண்ணை அனுப்புங்கள்:\n{options}",
     },
     "date_sunday": {
-        "en": "We don't deliver on Sundays. The next day we can come is {date}. Shall we come on {date}, {slot}? Please reply yes or no.",
-        "hinglish": "Sunday ko delivery nahi hoti. Agla din {date} hai. Kya {date}, {slot} aa jayein? Haan ya na batayein.",
-        "hi": "रविवार को डिलीवरी नहीं होती। अगला दिन {date} है। क्या {date}, {slot} आ जाएँ? हाँ या ना बताइए।",
-        "ta": "ஞாயிற்றுக்கிழமை டெலிவரி இல்லை. அடுத்த நாள் {date}. {date}, {slot} வரலாமா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.",
+        "en": "We don't deliver on Sundays. The next day we can come is {date}. Shall we come on {date}, {slot}?",
+        "hinglish": "Sunday ko delivery nahi hoti. Agla din {date} hai. Kya {date}, {slot} aa jayein?",
+        "hi": "रविवार को डिलीवरी नहीं होती। अगला दिन {date} है। क्या {date}, {slot} आ जाएँ?",
+        "ta": "ஞாயிற்றுக்கிழமை டெலிவரி இல்லை. அடுத்த நாள் {date}. {date}, {slot} வரலாமா?",
     },
     "date_out_of_range": {
-        "en": "Sorry, we can only re-deliver up to 3 days ahead. Please pick one of: {options}.",
-        "hinglish": "Sorry, hum sirf agle 3 din mein deliver kar sakte hain. Inmein se chuniye: {options}.",
-        "hi": "माफ़ कीजिए, हम सिर्फ़ अगले 3 दिनों में डिलीवर कर सकते हैं। इनमें से चुनिए: {options}।",
-        "ta": "மன்னிக்கவும், அடுத்த 3 நாட்களுக்குள் மட்டுமே டெலிவரி செய்ய முடியும். இவற்றில் ஒன்றைத் தேர்ந்தெடுங்கள்: {options}.",
+        "en": "Sorry, we can only re-deliver up to 3 days ahead. Please pick a day:\n{options}",
+        "hinglish": "Sorry, hum sirf agle 3 din mein deliver kar sakte hain. Din chuniye:\n{options}",
+        "hi": "माफ़ कीजिए, हम सिर्फ़ अगले 3 दिनों में डिलीवर कर सकते हैं। दिन चुनिए:\n{options}",
+        "ta": "மன்னிக்கவும், அடுத்த 3 நாட்களுக்குள் மட்டுமே டெலிவரி செய்ய முடியும். ஒரு நாளைத் தேர்ந்தெடுங்கள்:\n{options}",
     },
     "confirm_reattempt": {
         "en": "To confirm: we'll deliver your {brand} order on {date}, {slot}. Is that correct?",
@@ -178,16 +178,16 @@ T: dict[str, dict[str, str]] = {
         "ta": "ஆன்லைனில் செலுத்த விரும்புகிறீர்களா (லிங்க் அனுப்புவோம்), அல்லது பணமாகச் செலுத்த புதிய நாள், நேரம் தேர்ந்தெடுக்கிறீர்களா?",
     },
     "prepaid_unavailable": {
-        "en": "Online payment isn't available for this order, sorry. We can come again on another day to collect cash. Days: {options}. Time: morning, afternoon or evening.",
-        "hinglish": "Is order ke liye online payment available nahi hai, maaf kijiye. Hum cash ke liye dobara aa sakte hain. Din: {options}. Time: subah, dopahar ya shaam.",
-        "hi": "इस ऑर्डर के लिए ऑनलाइन भुगतान उपलब्ध नहीं है, माफ़ कीजिए। हम नकद के लिए दोबारा आ सकते हैं। दिन: {options}। समय: सुबह, दोपहर या शाम।",
-        "ta": "இந்த ஆர்டருக்கு ஆன்லைன் கட்டணம் இல்லை, மன்னிக்கவும். பணம் பெற மீண்டும் வரலாம். நாட்கள்: {options}. நேரம்: காலை, மதியம் அல்லது மாலை.",
+        "en": "Online payment isn't available for this order, sorry. We can come again on another day to collect cash. Which day? Reply with a number:\n{options}",
+        "hinglish": "Is order ke liye online payment available nahi hai, maaf kijiye. Hum cash ke liye dobara aa sakte hain. Kis din? Number likhiye:\n{options}",
+        "hi": "इस ऑर्डर के लिए ऑनलाइन भुगतान उपलब्ध नहीं है, माफ़ कीजिए। हम नकद के लिए दोबारा आ सकते हैं। किस दिन? नंबर लिखिए:\n{options}",
+        "ta": "இந்த ஆர்டருக்கு ஆன்லைன் கட்டணம் இல்லை, மன்னிக்கவும். பணம் பெற மீண்டும் வரலாம். எந்த நாள்? எண்ணை அனுப்புங்கள்:\n{options}",
     },
     "address_done_offer_slot": {
-        "en": "Address updated. Would you like to pick a delivery time? Days: {options}. Time: morning, afternoon or evening. If not, the courier will come on the next run.",
-        "hinglish": "Address update ho gaya. Kya aap delivery ka time chunna chahenge? Din: {options}. Time: subah, dopahar ya shaam. Warna courier agle run mein aayega.",
-        "hi": "पता अपडेट हो गया। क्या आप डिलीवरी का समय चुनना चाहेंगे? दिन: {options}। समय: सुबह, दोपहर या शाम। नहीं तो कूरियर अगले राउंड में आएगा।",
-        "ta": "முகவரி புதுப்பிக்கப்பட்டது. டெலிவரி நேரத்தைத் தேர்ந்தெடுக்க விரும்புகிறீர்களா? நாட்கள்: {options}. நேரம்: காலை, மதியம் அல்லது மாலை. இல்லையென்றால் கூரியர் அடுத்த சுற்றில் வருவார்.",
+        "en": "Address updated. Would you like to pick a delivery day? Reply with a number:\n{options}",
+        "hinglish": "Address update ho gaya. Kya aap delivery ka din chunna chahenge? Number likhiye:\n{options}",
+        "hi": "पता अपडेट हो गया। क्या आप डिलीवरी का दिन चुनना चाहेंगे? नंबर लिखिए:\n{options}",
+        "ta": "முகவரி புதுப்பிக்கப்பட்டது. டெலிவரி நாளைத் தேர்ந்தெடுக்க விரும்புகிறீர்களா? எண்ணை அனுப்புங்கள்:\n{options}",
     },
     # ------------------------------------------------------------ RTO / prepaid
     "confirm_rto": {
@@ -216,10 +216,10 @@ T: dict[str, dict[str, str]] = {
     },
     # ------------------------------------------------------------ guardrails
     "no_promise": {
-        "en": "I'm sorry, I can't offer any discount, refund or free delivery. I can book a new delivery time for you, or return the parcel if you don't want it. Which would you like?",
-        "hinglish": "Maaf kijiye, main koi discount, refund ya free delivery nahi de sakta. Main nayi delivery ka time book kar sakta hoon, ya agar nahi chahiye toh parcel wapas bhej sakta hoon. Aap kya chahenge?",
-        "hi": "माफ़ कीजिए, मैं कोई छूट, रिफ़ंड या मुफ़्त डिलीवरी नहीं दे सकता। मैं नई डिलीवरी का समय बुक कर सकता हूँ, या अगर नहीं चाहिए तो पार्सल वापस भेज सकता हूँ। आप क्या चाहेंगे?",
-        "ta": "மன்னிக்கவும், தள்ளுபடி, ரீஃபண்ட் அல்லது இலவச டெலிவரி வழங்க முடியாது. புதிய டெலிவரி நேரத்தைப் பதிவு செய்யலாம், அல்லது வேண்டாமென்றால் பார்சலைத் திருப்பி அனுப்பலாம். எதை விரும்புகிறீர்கள்?",
+        "en": "I'm sorry, I can't offer any discount, refund or free delivery.",
+        "hinglish": "Maaf kijiye, main koi discount, refund ya free delivery nahi de sakta.",
+        "hi": "माफ़ कीजिए, मैं कोई छूट, रिफ़ंड या मुफ़्त डिलीवरी नहीं दे सकता।",
+        "ta": "மன்னிக்கவும், தள்ளுபடி, ரீஃபண்ட் அல்லது இலவச டெலிவரி வழங்க முடியாது.",
     },
     "redirect": {
         "en": "I can only help with your {brand} delivery. {question}",
@@ -233,6 +233,10 @@ T: dict[str, dict[str, str]] = {
         "hi": "हम Dellivery हैं, आपके {brand} ऑर्डर के डिलीवरी पार्टनर। हम यहाँ कभी OTP, पासवर्ड या कार्ड की जानकारी नहीं माँगते। {question}",
         "ta": "நாங்கள் Dellivery, உங்கள் {brand} ஆர்டரின் டெலிவரி பார்ட்னர். இங்கே OTP, கடவுச்சொல் அல்லது கார்டு விவரங்களை ஒருபோதும் கேட்க மாட்டோம். {question}",
     },
+    "yes_no": {"en": "1. Yes\n2. No", "hinglish": "1. Haan\n2. Nahi", "hi": "1. हाँ\n2. नहीं", "ta": "1. ஆம்\n2. இல்லை"},
+    "no_landmark": {"en": "No landmark", "hinglish": "Koi landmark nahi", "hi": "कोई लैंडमार्क नहीं", "ta": "அடையாளம் இல்லை"},
+    "no_thanks": {"en": "No, the next run is fine", "hinglish": "Nahi, agla run theek hai", "hi": "नहीं, अगली बार ठीक है",
+                  "ta": "வேண்டாம், அடுத்த முறை போதும்"},
     "abuse_close": {
         "en": "I'm sorry for the trouble. I'll close this chat now. If you need help with this order, our support team is available at {ops_contact}.",
         "hinglish": "Pareshani ke liye maafi chahte hain. Main yeh chat band kar raha hoon. Is order mein madad chahiye toh hamari support team se {ops_contact} par baat kar sakte hain.",

@@ -54,7 +54,7 @@ cp .env.example .env                                      # all values optional;
 cd frontend && npm ci && npx vite build && cd ..
 cd backend && pip install -r requirements.txt
 uvicorn app.main:app --reload                             # console at http://localhost:8000/console
-python -m pytest -q                                       # 93 tests
+python -m pytest -q                                       # 98 tests
 python -m app.eval.harness -v                             # replay the 300 sample conversations
 ```
 On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and starts polling the NDR feed. Use **New test NDR** in the console to create a fresh NDR and open its customer chat.
