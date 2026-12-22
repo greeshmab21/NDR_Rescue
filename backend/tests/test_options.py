@@ -47,3 +47,13 @@ def test_offer_after_address_has_no_thanks_option(env):  # noqa: F811
     assert "5. No, the next run is fine" in r
     assert say(c, cid, "5")[0].startswith("Thank you")
     assert fake.shipments[awb]["next_attempt"] is None
+
+
+def test_hinglish_opener_and_buttons(env):  # noqa: F811
+    c, fake, clock, svc = env
+    awb = ndr(fake, "DLVHG0001", lang="hinglish")
+    cid = start(c, awb)
+    v = c.get(f"/api/chat/{cid}").json()
+    assert [o["label"] for o in v["options"]] == ["Nayi date par delivery", "Order cancel karna"]
+    v = c.post(f"/api/chat/{cid}/messages", json={"text": "2. Order cancel karna"}).json()
+    assert [o["label"] for o in v["options"]] == ["Haan", "Nahi"]

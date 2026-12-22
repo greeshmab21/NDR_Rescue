@@ -208,7 +208,7 @@ export default function Console() {
         </nav>
         <div className="demo">
           <select value={demo.reason_code} onChange={(e) => setDemo({ ...demo, reason_code: e.target.value })}>{REASONS.map((r) => <option key={r} value={r}>{pretty(r)}</option>)}</select>
-          <select value={demo.language} onChange={(e) => setDemo({ ...demo, language: e.target.value })}><option value="en">English</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select>
+          <select value={demo.language} onChange={(e) => setDemo({ ...demo, language: e.target.value })}>{Object.entries(LANGS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           <button className="btn primary" onClick={newDemo}>New test NDR</button>
           <button className="btn" onClick={pollNow}>Poll feed</button>
         </div>

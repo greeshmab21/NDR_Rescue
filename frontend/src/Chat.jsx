@@ -4,6 +4,18 @@ import { startPolling } from './api.js'
 // Opting out must always be possible, even though customers mostly tap options.
 const STOP_LABEL = { en: 'Stop messages', hinglish: 'Messages band karein', hi: 'संदेश बंद करें', ta: 'செய்திகளை நிறுத்து' }
 
+// The chat page shows options as buttons under the message, so the numbered list and the
+// "Reply 1 or 2" line are hidden here. The API text keeps them for typed replies.
+const NUMBERED = /^\s*[1-9]\.\s+/
+const REPLY_HINT = /^\s*(Reply\s+)?1,?\s*(2\s*)?(or|ya|या|அல்லது)\s*[23]\b.*$/i
+const ASK_NUMBER = /\s*(Reply with a number|Number likhiye|नंबर लिखिए|எண்ணை அனுப்புங்கள்)\s*:\s*$/
+function displayText(m) {
+  if (m.direction === 'in') return m.text.replace(NUMBERED, '')   // "2. Cancel the order" -> "Cancel the order"
+  const lines = m.text.split('\n')
+  if (!lines.some((l) => NUMBERED.test(l))) return m.text
+  return lines.filter((l) => !NUMBERED.test(l) && !REPLY_HINT.test(l)).map((l) => l.replace(ASK_NUMBER, '')).join('\n').trim()
+}
+
 export default function Chat({ id }) {
   const [data, setData] = useState(null)
   const [text, setText] = useState('')
@@ -42,23 +54,27 @@ export default function Chat({ id }) {
         </div>
       </header>
       <main className="chat-body">
-        {data.messages.map((m) => (
-          <div key={m.id + m.at} className={`bubble ${m.direction === 'in' ? 'me' : 'them'}`}>
-            {m.author === 'agent' && <div className="bubble-tag">Dellivery team</div>}
-            <div className="bubble-text">{m.text}</div>
-            <div className="bubble-time">{new Date(m.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div>
-          </div>
-        ))}
+        {data.messages.map((m, i) => {
+          const isLast = i === data.messages.length - 1
+          const showOptions = isLast && m.direction === 'out' && data.input === 'choice' && data.options.length > 0
+          return (
+            <div key={m.id + m.at} className={`bubble ${m.direction === 'in' ? 'me' : 'them'}${showOptions ? ' with-options' : ''}`}>
+              {m.author === 'agent' && <div className="bubble-tag">Dellivery team</div>}
+              <div className="bubble-text">{displayText(m)}</div>
+              <div className="bubble-time">{new Date(m.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div>
+              {showOptions && (
+                <div className="bubble-options">
+                  {data.options.map((o) => (
+                    <button key={o.n} className="bubble-option" disabled={sending} onClick={() => sendText(`${o.n}. ${o.label}`)}>{o.label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
         {sending && <div className="bubble them typing">…</div>}
         <div ref={end} />
       </main>
-      {data.input === 'choice' && (
-        <div className="chat-options">
-          {data.options.map((o) => (
-            <button key={o.n} className="option" disabled={sending} onClick={() => sendText(`${o.n}. ${o.label}`)}>{o.label}</button>
-          ))}
-        </div>
-      )}
       {data.input === 'text' && (
         <>
           {data.quick?.length > 0 && (
