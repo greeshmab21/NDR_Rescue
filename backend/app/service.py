@@ -479,7 +479,8 @@ class Service:
                 "customer_first_name": (cust.get("name") or "").split(" ")[0],
                 "brand": conv.brand, "item": (conv.ndr.get("items") or [{}])[0].get("name"),
                 "reason": (conv.reason_code or "").replace("_", " ").lower(), "language": {"hinglish": "Hinglish", "hi": "Hindi", "ta": "Tamil"}.get(st.get("lang"), "English"),
-                "cod_amount": conv.ndr.get("cod_amount"), "today": now.astimezone(IST).strftime("%A, %d %B %Y")})
+                "cod_amount": conv.ndr.get("cod_amount"), "today": now.astimezone(IST).strftime("%A, %d %B %Y")},
+                language=st.get("lang") or "en")
         except Exception as e:  # noqa: BLE001
             self.timeline(s, conv, "VOICE_CALL_FAILED", error=type(e).__name__)
             return None

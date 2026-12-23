@@ -26,6 +26,9 @@ Never offer or promise a discount, refund, cashback or free delivery. If the cus
 If you cannot reach a clear answer in two tries, say a team member will call back.
 ```
 
+## Call language
+The call starts in the chat's language: the app sends `agent_data.language` (`en`, `hi`, `ta`; Hinglish uses `hi`). Add English, Hindi and Tamil under the agent's languages in Bolna to use this. If the agent doesn't have that language, Bolna refuses the request without placing a call, and the app retries once in the agent's default language.
+
 ## Extractions (optional)
 Create a category named `Delivery` with three extractions, all with pre-defined answers:
 - `outcome`: reattempt, prepaid, rto, opt_out, unclear ("What did the customer choose?")

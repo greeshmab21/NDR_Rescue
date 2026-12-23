@@ -58,11 +58,22 @@ class BolnaClient:
         num = re.sub(r"[^\d+]", "", num)
         return num if num.startswith("+") else f"+91{num[-10:]}"
 
-    def place_call(self, phone: str | None, user_data: dict) -> str:
+    def place_call(self, phone: str | None, user_data: dict, language: str | None = None) -> str:
+        """Queue a call. language is the chat's language code (en, hi, ta, hinglish); Bolna
+        starts the call in it if the agent has that language configured (agent_data.language).
+        Bolna answers 400 and queues nothing when the agent doesn't have it, or has only one
+        language, so we then retry once in the agent's default language."""
         num = self.target(phone)
         if num is None:
             raise RuntimeError("no number we are allowed to call")
-        r = self._http.post("/call", json={"agent_id": self.agent_id, "recipient_phone_number": num, "user_data": user_data})
+        body = {"agent_id": self.agent_id, "recipient_phone_number": num, "user_data": user_data}
+        code = {"hinglish": "hi"}.get(language or "", language)
+        if code:
+            r = self._http.post("/call", json={**body, "agent_data": {"language": code}})
+            if r.status_code != 400:
+                r.raise_for_status()
+                return r.json()["execution_id"]
+        r = self._http.post("/call", json=body)
         r.raise_for_status()
         return r.json()["execution_id"]
 

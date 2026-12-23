@@ -173,3 +173,24 @@ def test_waits_for_transcript_then_explains_unclear(env):  # noqa: F811
     assert res["why"] == "no clear choice in what the customer said" and res["customer_lines"] == 1
     hand = [e for e in tl if e["type"] == "HANDED_TO_OPS"][-1]["detail"]
     assert "unclear" in hand["reason"]
+
+
+def test_call_starts_in_chat_language_with_fallback():
+    import json
+    bodies = []
+
+    def handler(req: httpx.Request):
+        b = json.loads(req.content)
+        bodies.append(b)
+        if b.get("agent_data", {}).get("language") == "ta":
+            return httpx.Response(400, json={"error": 400, "message": "language not configured; allowed: hi, en"})
+        return httpx.Response(200, json={"status": "queued", "execution_id": "ex-l"})
+
+    v = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="+919800000001")
+    assert v.place_call(None, {}, language="en") == "ex-l"
+    assert bodies[-1]["agent_data"] == {"language": "en"}
+    v.place_call(None, {}, language="hinglish")
+    assert bodies[-1]["agent_data"] == {"language": "hi"}
+    bodies.clear()
+    assert v.place_call(None, {}, language="ta") == "ex-l"   # 400 queues nothing, so retry in the default
+    assert len(bodies) == 2 and "agent_data" not in bodies[1]
