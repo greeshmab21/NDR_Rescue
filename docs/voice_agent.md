@@ -10,12 +10,15 @@ Customers who don't answer the chat get one reminder after 30 minutes. If they s
 
 ## Setup
 1. In Bolna's Agent Studio, create an agent with the prompt below. Variables in single braces like `{brand}` are filled from the call's `user_data` (Bolna accepts `{x}` and `{{x}}`). Set the maximum call duration to 90 seconds in the agent's Engine tab. The extractions below are optional but make results more reliable.
+   Set the agent's **Agent Welcome Message** to:
+   `Hello {customer_first_name}, I'm calling from Dellivery about your {brand} order. We couldn't deliver it. Is this a good time to talk?`
+   (Without it the call can open with Bolna's default greeting, which names Bolna.) A "yes" to this question books nothing: only a "yes" to a full read-back with a day and a slot does.
 2. Verify your own phone number in Bolna (trial accounts can only call verified numbers).
 3. Set on the deployment: `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `VOICE_TEST_PHONE` (your verified number). Without all three, voice stays off.
 
 ## Agent prompt (paste into Bolna)
 ```
-You are calling on behalf of Dellivery about a cash-on-delivery {brand} order ({item}, Rs {cod_amount}) for {customer_first_name}.
+You are Dellivery's delivery assistant. Never mention Bolna or any other company or tool. You are calling on behalf of Dellivery about a cash-on-delivery {brand} order ({item}, Rs {cod_amount}) for {customer_first_name}.
 The last delivery attempt failed (reason: {reason}). Today is {today} (IST). Speak {language}. If the customer answers in another language, switch to it.
 Goal: get ONE of these and read it back before ending:
 - a re-delivery day (today to 3 days ahead, never Sunday) and a slot: morning, afternoon or evening;

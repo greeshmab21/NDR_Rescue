@@ -194,3 +194,13 @@ def test_call_starts_in_chat_language_with_fallback():
     bodies.clear()
     assert v.place_call(None, {}, language="ta") == "ex-l"   # 400 queues nothing, so retry in the default
     assert len(bodies) == 2 and "agent_data" not in bodies[1]
+
+
+def test_yes_to_welcome_books_nothing():
+    from datetime import date
+    from app.voice import outcome_from_transcript
+    today = date(2026, 12, 21)
+    w = "assistant: Hello Asha, I'm calling from Dellivery about your Mamaearth order. We couldn't deliver it. Is this a good time to talk?\nuser: yes"
+    assert outcome_from_transcript(w, today) is None
+    assert outcome_from_transcript("assistant: Can we deliver tomorrow?\nuser: yes", today) is None
+    assert outcome_from_transcript(w + "\nassistant: Shall we deliver tomorrow evening?\nuser: yes please", today)[1]["slot"] == "evening"
