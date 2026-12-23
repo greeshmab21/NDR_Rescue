@@ -135,3 +135,41 @@ def test_extraction_nested_by_category():
     unsure = {"Delivery": {"outcome": {"objective": "rto", "confidence": 0.3}}}
     assert outcome_from_extraction(unsure, today) is None
     assert outcome_from_extraction({"outcome": "rto"}, today)[0] == "rto"
+
+
+def test_transcript_yes_to_read_back():
+    from datetime import date
+    from app.voice import outcome_from_transcript
+    today = date(2026, 12, 21)
+    t = "assistant: नमस्ते, डिलीवरी कब करें?\nuser: कल\nassistant: कल शाम को ठीक रहेगा?\nuser: हाँ"
+    assert outcome_from_transcript(t, today) == ("reattempt", {"date": "2026-12-22", "slot": "evening", "note": "Booked on voice call"})
+    t2 = "assistant: Kal shaam ko bhej dein?\nuser: haan ji"
+    assert outcome_from_transcript(t2, today)[1]["slot"] == "evening"
+    t3 = "assistant: Kal shaam ko bhej dein?\nuser: nahi"
+    assert outcome_from_transcript(t3, today) is None
+
+
+def test_waits_for_transcript_then_explains_unclear(env):  # noqa: F811
+    from datetime import timedelta as td
+    c, fake, clock, svc = env
+    state = {"transcript": None}
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/call":
+            return httpx.Response(200, json={"status": "queued", "execution_id": "ex-7"})
+        return httpx.Response(200, json={"status": "completed", "extracted_data": None, "transcript": state["transcript"],
+                                         "conversation_duration": 40, "total_cost": 0.0})
+
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="+919800000001")
+    cid = start(c, "DLVTEST000003")
+    c.post(f"/api/console/conversations/{cid}/call")
+    c.post("/api/console/tick")
+    assert not any(e["type"] == "VOICE_CALL_RESULT" for e in c.get(f"/api/console/conversations/{cid}").json()["timeline"])
+    state["transcript"] = "assistant: Hello?\nuser: hmm what is this about"
+    clock.now += td(minutes=1)
+    c.post("/api/console/tick")
+    tl = c.get(f"/api/console/conversations/{cid}").json()["timeline"]
+    res = [e for e in tl if e["type"] == "VOICE_CALL_RESULT"][0]["detail"]
+    assert res["why"] == "no clear choice in what the customer said" and res["customer_lines"] == 1
+    hand = [e for e in tl if e["type"] == "HANDED_TO_OPS"][-1]["detail"]
+    assert "unclear" in hand["reason"]

@@ -127,18 +127,32 @@ def outcome_from_extraction(extracted: dict | None, today: date) -> tuple[str, d
     return None
 
 
+def transcript_turns(transcript: str | None) -> list[tuple[str, str]]:
+    """[(role, text)] from Bolna's "assistant: ...\nuser: ..." transcript; role is bot or customer."""
+    turns = []
+    for m in re.finditer(r"^\s*(assistant|agent|bot|user|customer|caller)\s*:\s*(.+)$", transcript or "", re.I | re.M):
+        turns.append(("bot" if m.group(1).lower() in ("assistant", "agent", "bot") else "customer", m.group(2)))
+    return turns
+
+
 def outcome_from_transcript(transcript: str | None, today: date) -> tuple[str, dict] | None:
     """Fallback when the agent returns no extracted_data: read the customer's own lines of
-    the call transcript with the same rules as chat (no LLM), and use the last clear answer."""
-    if not transcript:
+    the call transcript with the same rules as chat (no LLM), and use the last clear answer.
+    A plain "yes" to the agent's read-back ("tomorrow evening, right?") takes the day and
+    slot from that read-back, because on calls customers mostly just confirm."""
+    turns = transcript_turns(transcript)
+    if not turns:
         return None
     from .agent import dates as D
     from .agent.nlu import parse
 
-    lines = [m.group(1) for m in re.finditer(r"^\s*(?:user|customer|caller)\s*:\s*(.+)$", transcript, re.I | re.M)]
     day = slot = None
     result = None
-    for line in lines:
+    last_bot = None
+    for role, line in turns:
+        if role == "bot":
+            last_bot = parse(line)
+            continue
         p = parse(line)
         if p.stop:
             result = ("opt_out", {})
@@ -151,6 +165,12 @@ def outcome_from_transcript(transcript: str | None, today: date) -> tuple[str, d
             day = d
         if p.slot:
             slot = p.slot
+        if p.affirm and not p.negate and last_bot is not None and not (p.stop or p.refuse or p.prepaid):
+            bd = D.resolve(today, last_bot.day_offset, last_bot.weekday)
+            if bd is not None and d is None:
+                day = bd
+            if last_bot.slot and not p.slot:
+                slot = last_bot.slot
         if day is not None and slot and (result is None or result[0] == "reattempt"):
             ok, _ = D.check(today, day)
             if ok:

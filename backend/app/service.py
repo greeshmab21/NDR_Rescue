@@ -24,7 +24,7 @@ from .config import Settings
 from .db import BrandSetting, Conversation, Database, Message, Tenant, TimelineEvent, TmsWrite, utcnow
 from .tms.client import RetryPolicy, TMSClient, TMSError, idempotency_key
 from .tms.ratelimit import SlidingWindowLimiter
-from .voice import BolnaClient, outcome_from_extraction, outcome_from_transcript
+from .voice import BolnaClient, outcome_from_extraction, outcome_from_transcript, transcript_turns
 
 log = logging.getLogger("service")
 
@@ -520,12 +520,37 @@ class Service:
                     continue
                 if status == "call-disconnected":
                     continue  # extracted data only arrives at "completed"
+                turns = transcript_turns(ex.get("transcript"))
+                if status == "completed" and not turns and not ex.get("extracted_data"):
+                    # Bolna can mark the call completed a little before the transcript and
+                    # extractions are saved: wait up to 10 minutes for them.
+                    first = st.setdefault("voice_completed_at", self.clock().isoformat())
+                    if self.clock() - datetime.fromisoformat(first) < timedelta(minutes=10):
+                        continue
                 st["voice_done"] = True
                 today = self.clock().astimezone(IST).date()
                 mapped = None
+                via = None
                 if status == "completed":
-                    mapped = outcome_from_extraction(ex.get("extracted_data"), today) or outcome_from_transcript(ex.get("transcript"), today)
-                self.timeline(s, conv, "VOICE_CALL_RESULT", status=status, outcome=(mapped or ("unclear",))[0],
+                    mapped = outcome_from_extraction(ex.get("extracted_data"), today)
+                    via = "extraction" if mapped else None
+                    if not mapped:
+                        mapped = outcome_from_transcript(ex.get("transcript"), today)
+                        via = "transcript" if mapped else None
+                customer_lines = sum(1 for r, _ in turns if r == "customer")
+                if mapped:
+                    why = None
+                elif status != "completed":
+                    why = f"call {status}"
+                elif not turns:
+                    why = "Bolna returned no transcript"
+                elif customer_lines == 0:
+                    why = "customer said nothing on the call"
+                else:
+                    why = "no clear choice in what the customer said"
+                # Counts only, never the transcript text: it can hold the address or phone number.
+                self.timeline(s, conv, "VOICE_CALL_RESULT", status=status, outcome=(mapped or ("unclear",))[0], via=via, why=why,
+                              customer_lines=customer_lines, extraction=bool(ex.get("extracted_data")),
                               duration=ex.get("conversation_duration"), cost=ex.get("total_cost"))
                 tenant = s.get(Tenant, conv.tenant_id)
                 if mapped:
@@ -544,9 +569,9 @@ class Service:
                         self._sync_conv(conv, st)
                         s.commit()
                         continue
-                st["status"], st["stage"], st["outcome"] = "handed_off", "human", "no_reply"
+                st["status"], st["stage"], st["outcome"] = "handed_off", "human", ("voice_unclear" if customer_lines else "no_reply")
                 self._sync_conv(conv, st)
-                self.timeline(s, conv, "HANDED_TO_OPS", reason="no reply on chat or voice")
+                self.timeline(s, conv, "HANDED_TO_OPS", reason=("voice call was unclear: " + why) if customer_lines else ("no reply on chat or voice" if status != "completed" else f"voice call: {why}"))
                 stats["handoffs"] += 1
                 s.commit()
 
