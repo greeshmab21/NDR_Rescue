@@ -72,6 +72,31 @@ class BolnaClient:
         return r.json()
 
 
+def _flatten_extraction(data: dict) -> dict:
+    """Bolna's extractions nest each field under its category, and each value is an object:
+    {"Delivery": {"outcome": {"objective": "reattempt", "confidence": 0.9}}}. Older agents
+    return flat keys ({"outcome": "reattempt"}). Return flat {field: value} for both; a value
+    with confidence under 0.5 is dropped so an unsure answer goes to the desk."""
+    flat: dict = {}
+
+    def value(v):
+        if isinstance(v, dict) and ("objective" in v or "subjective" in v):
+            conf = v.get("confidence")
+            if isinstance(conf, (int, float)) and conf < 0.5:
+                return None
+            got = v.get("objective")
+            return got if got not in (None, "") else v.get("subjective")
+        return v
+
+    for k, v in data.items():
+        if isinstance(v, dict) and not ("objective" in v or "subjective" in v):
+            for k2, v2 in v.items():
+                flat.setdefault(k2, value(v2))
+        else:
+            flat[k] = value(v)
+    return flat
+
+
 def outcome_from_extraction(extracted: dict | None, today: date) -> tuple[str, dict] | None:
     """Map the voice agent's extracted_data to (action, payload), or None if unclear.
 
@@ -81,13 +106,14 @@ def outcome_from_extraction(extracted: dict | None, today: date) -> tuple[str, d
     """
     if not isinstance(extracted, dict):
         return None
+    extracted = _flatten_extraction(extracted)
     out = str(extracted.get("outcome", "")).lower()
     if out == "reattempt":
         try:
             off = int(extracted.get("day_offset"))
         except (TypeError, ValueError):
             return None
-        slot = extracted.get("slot")
+        slot = str(extracted.get("slot") or "").strip().lower()
         d = today + timedelta(days=off)
         if slot not in ("morning", "afternoon", "evening") or not 0 <= off <= 3 or d.weekday() == 6:
             return None

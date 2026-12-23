@@ -9,7 +9,7 @@ Customers who don't answer the chat get one reminder after 30 minutes. If they s
 - **Result.** The worker polls Bolna until the call is `completed`. It uses the agent's `extracted_data` if present, otherwise it reads the customer's lines in the transcript with the same rules as chat (no LLM). A clear answer is written to the TMS through the same idempotent path and confirmed in the chat; anything else goes to the desk.
 
 ## Setup
-1. In Bolna's Agent Studio, create an agent with the prompt below and a 90-second maximum call length. Extraction with the schema below is optional.
+1. In Bolna's Agent Studio, create an agent with the prompt below. Variables in single braces like `{brand}` are filled from the call's `user_data` (Bolna accepts `{x}` and `{{x}}`). Set the maximum call duration to 90 seconds in the agent's Engine tab. The extractions below are optional but make results more reliable.
 2. Verify your own phone number in Bolna (trial accounts can only call verified numbers).
 3. Set on the deployment: `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `VOICE_TEST_PHONE` (your verified number). Without all three, voice stays off.
 
@@ -26,10 +26,13 @@ Never offer or promise a discount, refund, cashback or free delivery. If the cus
 If you cannot reach a clear answer in two tries, say a team member will call back.
 ```
 
-## Extraction schema
-```json
-{"outcome": "reattempt | prepaid | rto | opt_out | unclear", "day_offset": 0, "slot": "morning | afternoon | evening"}
-```
+## Extractions (optional)
+Create a category named `Delivery` with three extractions, all with pre-defined answers:
+- `outcome`: reattempt, prepaid, rto, opt_out, unclear ("What did the customer choose?")
+- `day_offset`: 0, 1, 2, 3 ("How many days from today should the parcel come?")
+- `slot`: morning, afternoon, evening ("Which time of day did the customer choose?")
+
+Bolna returns these nested by category, each as an object with `objective` and `confidence`. The app reads that shape (and the older flat keys), ignores answers with confidence under 0.5, and falls back to reading the transcript when there are no extractions.
 
 ## Safety
 - Opted-out customers are never called; STOP is honoured on voice as `opt_out`.

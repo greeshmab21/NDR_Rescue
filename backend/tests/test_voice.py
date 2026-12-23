@@ -122,3 +122,16 @@ def test_total_call_cap(env):  # noqa: F811
     a, b = start(c, "DLVTEST000001"), start(c, "DLVTEST000002")
     assert c.post(f"/api/console/conversations/{a}/call").status_code == 200
     assert c.post(f"/api/console/conversations/{b}/call").status_code == 409
+
+
+def test_extraction_nested_by_category():
+    from datetime import date
+    from app.voice import outcome_from_extraction
+    today = date(2026, 12, 21)
+    nested = {"Delivery": {"outcome": {"objective": "reattempt", "confidence": 0.9},
+                           "day_offset": {"objective": "1", "confidence": 0.8},
+                           "slot": {"objective": "Evening", "confidence": 0.85}}}
+    assert outcome_from_extraction(nested, today) == ("reattempt", {"date": "2026-12-22", "slot": "evening", "note": "Booked on voice call"})
+    unsure = {"Delivery": {"outcome": {"objective": "rto", "confidence": 0.3}}}
+    assert outcome_from_extraction(unsure, today) is None
+    assert outcome_from_extraction({"outcome": "rto"}, today)[0] == "rto"
