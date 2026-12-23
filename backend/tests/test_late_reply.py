@@ -61,3 +61,50 @@ def test_reminder_repeats_the_main_options(env):  # noqa: F811
     c.post("/api/console/tick")
     v = c.get(f"/api/chat/{cid}").json()
     assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
+
+
+def make_legacy(svc, cid):
+    """Turn a chat into one started before numbered options existed."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from sqlalchemy import select
+    from app.db import Message
+    with svc.db.Session() as s:
+        conv = s.get(Conversation, cid)
+        st = dict(conv.state)
+        for k in ("menu", "last_menu", "menu_dates", "input", "quick"):
+            st.pop(k, None)
+        conv.state = st
+        flag_modified(conv, "state")
+        for m in s.scalars(select(Message).where(Message.conversation_id == cid)).all():
+            if m.direction == "out":
+                m.text = "Hi, this is Dellivery. Do you still want it? Tell us a day and time: morning, afternoon or evening."
+        s.commit()
+
+
+def test_legacy_active_chat_shows_buttons_and_accepts_taps(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = start(c)
+    make_legacy(svc, cid)
+    v = c.get(f"/api/chat/{cid}").json()
+    assert v["input"] == "choice" and [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
+    v = c.post(f"/api/chat/{cid}/messages", json={"text": "1. Get it delivered on a new date"}).json()
+    assert len(v["options"]) == 4
+
+
+def test_legacy_handed_off_chat_retry_lists_every_option(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = handed_off(c, clock)
+    make_legacy(svc, cid)
+    v = c.get(f"/api/chat/{cid}").json()
+    assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
+    v = c.post(f"/api/chat/{cid}/messages", json={"text": "hi"}).json()
+    assert v["messages"][-1]["text"].startswith("Sorry, I didn't get that.\n1. Get it delivered")
+    assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
+
+
+def test_retry_messages_put_options_on_their_own_lines():
+    from app.agent.templates import render
+    for lang in ("en", "hinglish", "hi", "ta"):
+        for key in ("not_understood", "redirect", "identity"):
+            out = render(key, lang, question="1. A\n2. B", brand="Plum")
+            assert "\n1. A\n2. B" in out

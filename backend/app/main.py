@@ -140,14 +140,19 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         if conv.human_takeover:
             return {"input": "text", "options": [], "quick": []}
         last = msgs[-1] if msgs else None
-        if conv.status == "handed_off" and (conv.outcome or st.get("outcome")) == "no_reply" and last is not None:
-            # No reply before hand-off: offer the usual buttons so a late reply restarts the bot.
+        last_has_options = last is not None and last.direction == "out" and re.search(r"^\s*[1-9]\.\s+", last.text, re.M)
+        revivable = conv.status == "handed_off" and (conv.outcome or st.get("outcome")) == "no_reply"
+        if last is not None and (revivable or (conv.status == "active" and not last_has_options)):
+            # No reply before hand-off, or a chat from before numbered options: offer the
+            # buttons for the current question so the customer can tap instead of type.
             with svc.db.Session() as s2:
                 eng = Engine(conv.ndr, copy.deepcopy(st), svc._ports(s2, conv, s2.get(Tenant, conv.tenant_id)), svc.brand_config(conv.brand))
-                q = eng.preview_question()
-                mode = eng.s.get("input") or "text"
+                q, mode = eng.preview_question()
             options = [{"n": int(m.group(1)), "label": m.group(2).strip()} for m in re.finditer(r"^\s*([1-9])\.\s+(.+)$", q, re.M)]
-            return {"input": mode if options or mode == "text" else "text", "options": options, "quick": [], "prompt": q}
+            if mode == "choice" and options:
+                return {"input": "choice", "options": options, "quick": [], "prompt": q}
+            if revivable:
+                return {"input": "text", "options": [], "quick": []}
         if last is None or last.direction != "out":
             return {"input": st.get("input") or "text", "options": [], "quick": []}
         options = [{"n": int(m.group(1)), "label": m.group(2).strip()}

@@ -157,7 +157,8 @@ class Engine:
             if a.get("line1") and a.get("landmark") is not None and not a.get("pincode"):
                 return self.say("ask_pincode")
             return self.say("ask_address")
-        if (s.get("last_menu") == "main" or s.get("menu") == "main") and s["stage"] == "await_reply":
+        legacy = "menu" not in s and "last_menu" not in s  # chat started before numbered options
+        if (s.get("last_menu") == "main" or s.get("menu") == "main" or legacy) and s["stage"] == "await_reply":
             return self._main_question()
         if s["goal"] == "cod_choice":
             return self._main_question()
@@ -238,12 +239,15 @@ class Engine:
         else:
             self.current_question()  # sets the menu for the half-filled answer
 
-    def preview_question(self) -> str:
-        """The question a revived chat would ask, without changing anything."""
+    def preview_question(self) -> tuple[str, str]:
+        """The question this chat would ask now (reviving it if it went quiet), and the
+        input it needs ("choice" or "text"), without changing anything."""
         import copy
         eng = Engine(self.ndr, copy.deepcopy(self.s), self.ports, self.brand)
-        eng.revive()
-        return eng._finish([eng.current_question()])[0]
+        if eng.revivable():
+            eng.revive()
+        q = eng._finish([eng.current_question()])[0]
+        return q, eng.s.get("input") or "text"
 
     # ------------------------------------------------------------- main
     def handle(self, text: str) -> list[str]:
@@ -281,6 +285,10 @@ class Engine:
             return [self.say("human_handoff")]
 
         choice = parse_choice(text)
+        if choice is not None and not s.get("menu") and s["status"] == "active":
+            # Chats started before numbered options existed have no menu yet: use the one
+            # the chat page shows for them (see preview_question).
+            self.current_question()
         menu = s.get("menu")
         s["menu"] = None  # a handler that shows a menu sets it again
         s["last_menu"] = menu
