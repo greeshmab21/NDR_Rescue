@@ -140,7 +140,9 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         if conv.human_takeover:
             return {"input": "text", "options": [], "quick": []}
         last = msgs[-1] if msgs else None
-        last_has_options = last is not None and last.direction == "out" and re.search(r"^\s*[1-9]\.\s+", last.text, re.M)
+        nums = [int(n) for n in re.findall(r"^\s*([1-9])\.\s+", last.text, re.M)] if last is not None and last.direction == "out" else []
+        # Options must run 1, 2, 3...; an older message with option 1 glued to the text doesn't count.
+        last_has_options = bool(nums) and nums == list(range(1, len(nums) + 1))
         revivable = conv.status == "handed_off" and (conv.outcome or st.get("outcome")) == "no_reply"
         if last is not None and (revivable or (conv.status == "active" and not last_has_options)):
             # No reply before hand-off, or a chat from before numbered options: offer the

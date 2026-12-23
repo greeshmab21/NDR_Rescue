@@ -108,3 +108,17 @@ def test_retry_messages_put_options_on_their_own_lines():
         for key in ("not_understood", "redirect", "identity"):
             out = render(key, lang, question="1. A\n2. B", brand="Plum")
             assert "\n1. A\n2. B" in out
+
+
+def test_old_glued_retry_message_still_gets_all_buttons(env):  # noqa: F811
+    from sqlalchemy import select
+    from app.db import Message
+    c, fake, clock, svc = env
+    cid = start(c)
+    say(c, cid, "hi")
+    with svc.db.Session() as s:
+        m = s.scalars(select(Message).where(Message.conversation_id == cid).order_by(Message.id.desc())).first()
+        m.text = "Sorry, I didn't get that. 1. Get it delivered on a new date\n2. Cancel the order\nReply 1 or 2."
+        s.commit()
+    v = c.get(f"/api/chat/{cid}").json()
+    assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
