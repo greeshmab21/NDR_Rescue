@@ -26,7 +26,7 @@ def test_voice_call_after_no_reply(env):  # noqa: F811
             return httpx.Response(200, json={"status": "queued", "execution_id": "ex-1"})
         return httpx.Response(200, json={"status": "completed", "extracted_data": {"outcome": "reattempt", "day_offset": 2, "slot": "morning"}})
 
-    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler))
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="+919800000001", auto_call=True)
     cid = start(c, "DLVTEST000002")
     clock.now += timedelta(minutes=31)
     c.post("/api/console/tick")
@@ -38,3 +38,87 @@ def test_voice_call_after_no_reply(env):  # noqa: F811
     conv = c.get(f"/api/console/conversations/{cid}").json()
     assert conv["status"] == "resolved"
     assert "VOICE_CALL_PLACED" in [e["type"] for e in conv["timeline"]]
+
+
+def test_voice_off_without_a_test_phone():
+    assert not BolnaClient("k", "agent", test_phone="", allow_real=False).enabled
+    assert BolnaClient("k", "agent", test_phone="+919800000001").enabled
+
+
+def test_calls_ring_only_the_test_phone(env):  # noqa: F811
+    import json
+    c, fake, clock, svc = env
+    bodies = []
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/call":
+            bodies.append(json.loads(req.content))
+            return httpx.Response(200, json={"status": "queued", "execution_id": "ex-9"})
+        return httpx.Response(200, json={"status": "queued"})
+
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="98000 00001")
+    cid = start(c, "DLVTEST000001")
+    assert c.post(f"/api/console/conversations/{cid}/call").json()["execution_id"] == "ex-9"
+    assert bodies[0]["recipient_phone_number"] == "+919800000001"   # never the customer's number
+    assert "9000000000" not in json.dumps(bodies[0])
+    assert c.post(f"/api/console/conversations/{cid}/call").json()["execution_id"] == "ex-9"  # no second call while one runs
+    assert len(bodies) == 1
+
+
+def test_transcript_fallback_and_chat_confirmation(env):  # noqa: F811
+    c, fake, clock, svc = env
+    transcript = "assistant: Hello, when should we deliver?\nuser: kal shaam ko bhej do\nassistant: Tomorrow evening, right?\nuser: haan"
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/call":
+            return httpx.Response(200, json={"status": "queued", "execution_id": "ex-2"})
+        return httpx.Response(200, json={"status": "completed", "extracted_data": None, "transcript": transcript,
+                                         "conversation_duration": 48, "total_cost": 0.06})
+
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="+919800000001")
+    cid = start(c, "DLVTEST000003")
+    c.post(f"/api/console/conversations/{cid}/call")
+    c.post("/api/console/tick")
+    assert fake.shipments["DLVTEST000003"]["next_attempt"] == {"date": "2026-12-22", "slot": "evening"}
+    v = c.get(f"/api/chat/{cid}").json()
+    assert "booked for Tuesday, 22 Dec, evening" in v["messages"][-1]["text"]
+    assert v["input"] == "none"
+
+
+def test_daily_call_cap(env):  # noqa: F811
+    c, fake, clock, svc = env
+
+    def handler(req: httpx.Request):
+        return httpx.Response(200, json={"status": "queued", "execution_id": "ex-" + str(len(req.content))})
+
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="+919800000001", max_per_day=1)
+    a, b = start(c, "DLVTEST000001"), start(c, "DLVTEST000002")
+    assert c.post(f"/api/console/conversations/{a}/call").status_code == 200
+    assert c.post(f"/api/console/conversations/{b}/call").status_code == 409
+
+
+def test_no_automatic_calls_by_default(env):  # noqa: F811
+    from datetime import timedelta as td
+    c, fake, clock, svc = env
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append(req)
+        return httpx.Response(200, json={"status": "queued", "execution_id": "ex-3"})
+
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(handler), test_phone="+919800000001")
+    cid = start(c, "DLVTEST000004")
+    for _ in range(3):
+        clock.now += td(minutes=31)
+        c.post("/api/console/tick")
+    assert calls == []  # reminder and hand-off happen, but no call is placed on its own
+    assert c.get(f"/api/chat/{cid}").json()["status"] == "handed_off"
+
+
+def test_total_call_cap(env):  # noqa: F811
+    c, fake, clock, svc = env
+    svc.voice = BolnaClient("k", "agent", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"status": "queued", "execution_id": "x"})),
+                            test_phone="+919800000001", max_per_day=10, max_total=1)
+    a, b = start(c, "DLVTEST000001"), start(c, "DLVTEST000002")
+    assert c.post(f"/api/console/conversations/{a}/call").status_code == 200
+    assert c.post(f"/api/console/conversations/{b}/call").status_code == 409

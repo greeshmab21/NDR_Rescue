@@ -38,9 +38,14 @@ function Detail({ id, onChange }) {
   const load = useCallback(async () => { if (id) setC(await api(`/api/console/conversations/${id}`)) }, [id])
   useEffect(() => { setC(null); load() }, [load])
   useEffect(() => subscribe((ev) => { if (ev.id === id || ev.kind === 'tick') load() }), [id, load])
+  const [voice, setVoice] = useState(false)
+  useEffect(() => { fetch('/healthz').then((r) => r.json()).then((h) => setVoice(!!h.voice)).catch(() => {}) }, [])
   if (!id) return <div className="detail empty">Select a conversation</div>
   if (!c) return <div className="detail empty">Loading…</div>
 
+  const callNow = async () => {
+    try { await api(`/api/console/conversations/${id}/call`, { method: 'POST', body: {} }); setMsg('Calling… the result appears in the timeline in a few minutes.'); load() } catch (err) { setMsg(`Call not placed: ${err.message}`) }
+  }
   const toggle = async () => { await api(`/api/console/conversations/${id}/takeover`, { method: 'POST', body: { on: !c.human_takeover } }); load(); onChange() }
   const send = async (e) => {
     e.preventDefault(); if (!text.trim()) return
@@ -71,6 +76,9 @@ function Detail({ id, onChange }) {
         </div>
         <div className="detail-actions">
           <a className="btn" href={`/chat/${c.id}`} target="_blank" rel="noreferrer">Customer view</a>
+          {voice && !['opted_out', 'rto', 'resolved', 'closed_abuse'].includes(c.status) && (
+            <button className="btn" onClick={callNow} title="Voice call through Bolna (rings the verified test phone in this demo)">Call now</button>
+          )}
           <button className={`btn ${c.human_takeover ? 'warn' : 'primary'}`} onClick={toggle}>{c.human_takeover ? 'Hand back to bot' : 'Take over'}</button>
         </div>
       </div>

@@ -54,7 +54,7 @@ cp .env.example .env                                      # all values optional;
 cd frontend && npm ci && npx vite build && cd ..
 cd backend && pip install -r requirements.txt
 uvicorn app.main:app --reload                             # console at http://localhost:8000/console
-python -m pytest -q                                       # 107 tests
+python -m pytest -q                                       # 113 tests
 python -m app.eval.harness -v                             # replay the 300 sample conversations
 ```
 On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and starts polling the NDR feed. Use **New test NDR** in the console to create a fresh NDR and open its customer chat.
@@ -70,7 +70,8 @@ All settings come from environment variables (or a local `.env`, see [.env.examp
 | `EVAL_HOOKS_ENABLED` | `false` | Turn on the test hooks |
 | `REMINDER_AFTER_MIN` / `HANDOFF_AFTER_MIN` | `30` / `30` | No-reply timers |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | empty | Optional free-tier LLM fallback |
-| `BOLNA_API_KEY`, `BOLNA_AGENT_ID` | empty | Optional voice fallback |
+| `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `VOICE_TEST_PHONE` | empty | Optional voice call; off unless all three are set, and it only ever rings the test phone |
+| `VOICE_AUTO_CALL`, `VOICE_MAX_CALLS_PER_DAY`, `VOICE_MAX_CALLS_TOTAL` | `false`, `2`, `20` | Calls are manual (console **Call now**) unless auto is on; caps protect the call credit |
 | `CONSOLE_TOKEN` | empty | Protect the console |
 | `TMS_RPM`, `AUTOSTART_LIMIT`, `POLL_PAGES_PER_TICK` | `25`, `300`, `5` | Load controls |
 | `SELF_PING_INTERVAL_S` | `600` | Ping our own public URL to stay awake on free hosting (0 turns it off) |
@@ -99,7 +100,7 @@ A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The 
 | G2 Per-brand tone, allowed actions, languages | Done | console Brands tab, `brand_settings` |
 | Bonus: pincode serviceability check | Done | `TMSClient.check_pincode` |
 | Bonus: Hindi and Tamil script replies | Done | `templates.py` |
-| Bonus: voice call (Bolna) | Built, off on the live app until a Bolna key and agent are set | [docs/voice_agent.md](docs/voice_agent.md) |
+| Bonus: voice call (Bolna) | Built and tested against a fake Bolna; manual **Call now** in the console, rings only a verified test phone, capped | [docs/voice_agent.md](docs/voice_agent.md) |
 | LLM fallback (Gemini, Groq) | Built, off on the live app (no keys set); rules cover the 300 samples | `backend/app/agent/llm.py` |
 | Real WhatsApp channel | Not built; web chat stands in | |
 

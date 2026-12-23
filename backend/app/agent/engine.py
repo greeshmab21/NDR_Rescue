@@ -216,6 +216,19 @@ class Engine:
                       and a.get("line1") and a.get("landmark") is None else [])
         return msgs
 
+    def voice_confirmation(self, action: str, payload: dict, result: dict) -> str | None:
+        """Chat message confirming what was agreed on a voice call."""
+        if action == "reattempt":
+            d = date.fromisoformat(payload["date"])
+            return self.say("reattempt_done", date=fmt_date(d, self.L), slot=fmt_slot(payload["slot"], self.L))
+        if action == "rto":
+            return self.say("rto_done")
+        if action == "prepaid":
+            return self.say("prepaid_done", link=result.get("payment_link") or "the link we'll send by SMS")
+        if action == "opt_out":
+            return None  # they asked for no more messages
+        return None
+
     # ------------------------------------------------------------- late replies
     def revivable(self) -> bool:
         """Handed to ops only because the customer never replied: a late reply restarts the bot."""

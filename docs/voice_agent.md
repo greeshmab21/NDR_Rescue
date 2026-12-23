@@ -2,14 +2,21 @@
 
 Customers who don't answer the chat get one reminder after 30 minutes. If they still haven't replied 30 minutes later, and voice is configured, the worker places **one** outbound call through Bolna instead of handing straight to the desk. Anything the call can't settle goes to the desk.
 
+## How calls are placed
+- **Manual by default.** Ops press **Call now** on a conversation in the console. Reminders, new shipments and eval runs never place a call on their own. `VOICE_AUTO_CALL=true` turns on the automatic call after the reminder.
+- **Test phone only.** Every call rings `VOICE_TEST_PHONE`, never the customer's number. The sandbox's phone numbers are made up (many NDRs share one), and a Bolna trial account can only call verified numbers. `VOICE_ALLOW_REAL_NUMBERS=true` is for a real pilot.
+- **Credit caps.** At most `VOICE_MAX_CALLS_PER_DAY` (default 2) and `VOICE_MAX_CALLS_TOTAL` (default 20) calls. Set a 90-second maximum call length on the Bolna agent. At Bolna's pay-as-you-go rate of about ₹4 to ₹6 a minute, 20 calls of up to 90 seconds cost at most about ₹180, well inside the $5 (about ₹420) signup credit.
+- **Result.** The worker polls Bolna until the call is `completed`. It uses the agent's `extracted_data` if present, otherwise it reads the customer's lines in the transcript with the same rules as chat (no LLM). A clear answer is written to the TMS through the same idempotent path and confirmed in the chat; anything else goes to the desk.
+
 ## Setup
-1. Create an agent in the Bolna dashboard using the prompt below. Enable **extraction** with the JSON schema below.
-2. Set `BOLNA_API_KEY` and `BOLNA_AGENT_ID` on the deployment. Without them voice stays off.
+1. In Bolna's Agent Studio, create an agent with the prompt below and a 90-second maximum call length. Extraction with the schema below is optional.
+2. Verify your own phone number in Bolna (trial accounts can only call verified numbers).
+3. Set on the deployment: `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `VOICE_TEST_PHONE` (your verified number). Without all three, voice stays off.
 
 ## Agent prompt (paste into Bolna)
 ```
 You are calling on behalf of Dellivery about a cash-on-delivery {brand} order ({item}, Rs {cod_amount}) for {customer_first_name}.
-The last delivery attempt failed (reason: {reason}). Today is {today} (IST). Speak {language} (Hindi, Tamil or English as the customer prefers).
+The last delivery attempt failed (reason: {reason}). Today is {today} (IST). Speak {language}. If the customer answers in another language, switch to it.
 Goal: get ONE of these and read it back before ending:
 - a re-delivery day (today to 3 days ahead, never Sunday) and a slot: morning, afternoon or evening;
 - switch to online payment (a payment link will be sent by SMS);

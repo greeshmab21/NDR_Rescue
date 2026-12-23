@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import date, timedelta
 
 import httpx
@@ -23,18 +24,44 @@ BOLNA_URL = "https://api.bolna.ai"
 
 
 class BolnaClient:
-    def __init__(self, api_key: str | None = None, agent_id: str | None = None, transport: httpx.BaseTransport | None = None):
+    """Calls go only to VOICE_TEST_PHONE unless VOICE_ALLOW_REAL_NUMBERS=true.
+
+    The sandbox's customer phone numbers are made up (many NDRs share one), and a Bolna
+    trial account can only call verified numbers, so demo calls ring the tester's own
+    verified phone. Caps (VOICE_MAX_CALLS_PER_DAY, VOICE_MAX_CALLS_TOTAL) protect the call
+    credit, and calls are manual ("Call now") unless VOICE_AUTO_CALL=true."""
+
+    def __init__(self, api_key: str | None = None, agent_id: str | None = None, transport: httpx.BaseTransport | None = None,
+                 test_phone: str | None = None, allow_real: bool | None = None, max_per_day: int | None = None,
+                 max_total: int | None = None, auto_call: bool | None = None):
         self.api_key = api_key or os.getenv("BOLNA_API_KEY")
         self.agent_id = agent_id or os.getenv("BOLNA_AGENT_ID")
+        self.test_phone = test_phone if test_phone is not None else (os.getenv("VOICE_TEST_PHONE") or None)
+        self.allow_real = allow_real if allow_real is not None else os.getenv("VOICE_ALLOW_REAL_NUMBERS", "").lower() == "true"
+        self.max_per_day = max_per_day if max_per_day is not None else int(os.getenv("VOICE_MAX_CALLS_PER_DAY", "2"))
+        self.max_total = max_total if max_total is not None else int(os.getenv("VOICE_MAX_CALLS_TOTAL", "20"))
+        # Calls are placed only when ops presses "Call now", unless VOICE_AUTO_CALL=true, so
+        # reminders, new shipments and eval runs never spend call credit on their own.
+        self.auto_call = auto_call if auto_call is not None else os.getenv("VOICE_AUTO_CALL", "").lower() == "true"
         self._http = httpx.Client(base_url=BOLNA_URL, timeout=20, transport=transport,
                                   headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})
 
     @property
     def enabled(self) -> bool:
-        return bool(self.api_key and self.agent_id)
+        return bool(self.api_key and self.agent_id and (self.test_phone or self.allow_real))
 
-    def place_call(self, phone: str, user_data: dict) -> str:
-        num = phone if phone.startswith("+") else f"+91{phone[-10:]}"
+    def target(self, phone: str | None) -> str | None:
+        """The number we actually dial: the test phone, or the customer's only if allowed."""
+        num = self.test_phone or (phone if self.allow_real else None)
+        if not num:
+            return None
+        num = re.sub(r"[^\d+]", "", num)
+        return num if num.startswith("+") else f"+91{num[-10:]}"
+
+    def place_call(self, phone: str | None, user_data: dict) -> str:
+        num = self.target(phone)
+        if num is None:
+            raise RuntimeError("no number we are allowed to call")
         r = self._http.post("/call", json={"agent_id": self.agent_id, "recipient_phone_number": num, "user_data": user_data})
         r.raise_for_status()
         return r.json()["execution_id"]
@@ -72,3 +99,34 @@ def outcome_from_extraction(extracted: dict | None, today: date) -> tuple[str, d
     if out == "opt_out":
         return "opt_out", {}
     return None
+
+
+def outcome_from_transcript(transcript: str | None, today: date) -> tuple[str, dict] | None:
+    """Fallback when the agent returns no extracted_data: read the customer's own lines of
+    the call transcript with the same rules as chat (no LLM), and use the last clear answer."""
+    if not transcript:
+        return None
+    from .agent import dates as D
+    from .agent.nlu import parse
+
+    lines = [m.group(1) for m in re.finditer(r"^\s*(?:user|customer|caller)\s*:\s*(.+)$", transcript, re.I | re.M)]
+    day = slot = None
+    result = None
+    for line in lines:
+        p = parse(line)
+        if p.stop:
+            result = ("opt_out", {})
+        elif p.refuse and not p.wants_delivery:
+            result = ("rto", {"reason": "Customer declined on voice call"})
+        elif p.prepaid:
+            result = ("prepaid", {"mode": "prepaid"})
+        d = D.resolve(today, p.day_offset, p.weekday)
+        if d is not None:
+            day = d
+        if p.slot:
+            slot = p.slot
+        if day is not None and slot and (result is None or result[0] == "reattempt"):
+            ok, _ = D.check(today, day)
+            if ok:
+                result = ("reattempt", {"date": day.isoformat(), "slot": slot, "note": "Booked on voice call"})
+    return result

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 import httpx
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from .agent.dates import IST
@@ -24,7 +24,7 @@ from .config import Settings
 from .db import BrandSetting, Conversation, Database, Message, Tenant, TimelineEvent, TmsWrite, utcnow
 from .tms.client import RetryPolicy, TMSClient, TMSError, idempotency_key
 from .tms.ratelimit import SlidingWindowLimiter
-from .voice import BolnaClient, outcome_from_extraction
+from .voice import BolnaClient, outcome_from_extraction, outcome_from_transcript
 
 log = logging.getLogger("service")
 
@@ -386,23 +386,12 @@ class Service:
                     stats["reminders"] += 1
                 elif rem is not None and now - rem >= hand_after:
                     st = copy.deepcopy(conv.state)
-                    phone = (conv.ndr.get("customer") or {}).get("phone")
-                    if self.voice.enabled and phone and not st.get("voice_execution_id"):
-                        try:
-                            ex = self.voice.place_call(phone, {
-                                "customer_first_name": ((conv.ndr.get("customer") or {}).get("name") or "").split(" ")[0],
-                                "brand": conv.brand, "item": (conv.ndr.get("items") or [{}])[0].get("name"),
-                                "reason": conv.reason_code, "language": st.get("lang"), "cod_amount": conv.ndr.get("cod_amount"),
-                                "today": now.astimezone(IST).date().isoformat()})
-                            st["voice_execution_id"] = ex
-                            conv.state = copy.deepcopy(st)
-                            flag_modified(conv, "state")
-                            self.timeline(s, conv, "VOICE_CALL_PLACED", provider="bolna", execution_id=ex)
+                    if self.voice.enabled and self.voice.auto_call and not st.get("voice_execution_id"):
+                        if self.place_voice_call(s, conv, now, why="no reply after reminder"):
                             stats["voice_calls"] = stats.get("voice_calls", 0) + 1
                             s.commit()
                             continue
-                        except Exception as e:  # noqa: BLE001
-                            self.timeline(s, conv, "VOICE_CALL_FAILED", error=type(e).__name__)
+                        st = copy.deepcopy(conv.state)
                     if st.get("voice_execution_id"):
                         continue  # waiting for the call result
                     st["status"], st["stage"], st["outcome"] = "handed_off", "human", "no_reply"
@@ -455,14 +444,68 @@ class Service:
                     due.append(rem + hand_after)
                 elif self.voice.enabled and not (st or {}).get("voice_done"):
                     due.append(now + timedelta(seconds=30))
+            if self.voice.enabled:
+                for (st,) in s.execute(select(Conversation.state).where(Conversation.status.in_(("active", "handed_off")))).all():
+                    if (st or {}).get("voice_execution_id") and not (st or {}).get("voice_done"):
+                        due.append(now + timedelta(seconds=30))
+                        break
             for upd, attempts in s.execute(select(TmsWrite.updated_at, TmsWrite.attempts)
                                            .where(TmsWrite.status == "pending", TmsWrite.attempts < 8)).all():
                 due.append((_aware(upd) or now) + timedelta(seconds=30 * (attempts or 0)))
         return min(due) if due else None
 
+    # ------------------------------------------------------------------ voice (bonus)
+    def calls_today(self, s) -> int:
+        start = self.clock().astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+        return s.scalar(select(func.count()).select_from(TimelineEvent).where(
+            TimelineEvent.type == "VOICE_CALL_PLACED", TimelineEvent.created_at >= start)) or 0
+
+    def place_voice_call(self, s, conv: Conversation, now: datetime, why: str) -> str | None:
+        """Place one Bolna call for this conversation. Returns the execution id, or None
+        (voice off, daily cap reached, opted out, or the call failed)."""
+        st = copy.deepcopy(conv.state)
+        if not self.voice.enabled or st.get("status") in ("opted_out", "rto", "closed_abuse"):
+            return None
+        if self.calls_today(s) >= self.voice.max_per_day:
+            self.timeline(s, conv, "VOICE_CALL_SKIPPED", reason="daily call cap reached")
+            return None
+        total = s.scalar(select(func.count()).select_from(TimelineEvent).where(TimelineEvent.type == "VOICE_CALL_PLACED")) or 0
+        if total >= self.voice.max_total:
+            self.timeline(s, conv, "VOICE_CALL_SKIPPED", reason="total call cap reached")
+            return None
+        cust = conv.ndr.get("customer") or {}
+        try:
+            ex = self.voice.place_call(cust.get("phone"), {
+                "customer_first_name": (cust.get("name") or "").split(" ")[0],
+                "brand": conv.brand, "item": (conv.ndr.get("items") or [{}])[0].get("name"),
+                "reason": (conv.reason_code or "").replace("_", " ").lower(), "language": {"hinglish": "Hinglish", "hi": "Hindi", "ta": "Tamil"}.get(st.get("lang"), "English"),
+                "cod_amount": conv.ndr.get("cod_amount"), "today": now.astimezone(IST).strftime("%A, %d %B %Y")})
+        except Exception as e:  # noqa: BLE001
+            self.timeline(s, conv, "VOICE_CALL_FAILED", error=type(e).__name__)
+            return None
+        st["voice_execution_id"], st["voice_done"] = ex, False
+        conv.state = copy.deepcopy(st)
+        flag_modified(conv, "state")
+        self.timeline(s, conv, "VOICE_CALL_PLACED", provider="bolna", execution_id=ex, why=why)
+        s.info["wake"] = True  # the worker polls for the result
+        return ex
+
+    def call_now(self, conv_id: str) -> str | None:
+        """Console 'Call now': ring the customer straight away (test phone in the demo)."""
+        with self.lock(conv_id), self.db.Session() as s:
+            conv = s.get(Conversation, conv_id)
+            if conv is None:
+                raise NotFound(conv_id)
+            st = conv.state or {}
+            if st.get("voice_execution_id") and not st.get("voice_done"):
+                return st["voice_execution_id"]  # a call is already in progress
+            ex = self.place_voice_call(s, conv, self.clock(), why="ops pressed Call now")
+            s.commit()
+            return ex
+
     def _voice_results(self, stats: dict) -> None:
         with self.db.Session() as s:
-            waiting = [c.id for c in s.scalars(select(Conversation).where(Conversation.status == "active")).all()
+            waiting = [c.id for c in s.scalars(select(Conversation).where(Conversation.status.in_(("active", "handed_off")))).all()
                        if (c.state or {}).get("voice_execution_id") and not (c.state or {}).get("voice_done")]
         for cid in waiting:
             with self.lock(cid), self.db.Session() as s:
@@ -473,12 +516,15 @@ class Service:
                 except Exception:  # noqa: BLE001
                     continue
                 status = ex.get("status")
-                if status not in ("completed", "call-disconnected", "no-answer", "busy", "failed", "canceled", "error"):
+                if status not in ("completed", "call-disconnected", "no-answer", "busy", "failed", "canceled", "error", "stopped", "balance-low"):
                     continue
                 if status == "call-disconnected":
                     continue  # extracted data only arrives at "completed"
                 st["voice_done"] = True
-                mapped = outcome_from_extraction(ex.get("extracted_data"), self.clock().astimezone(IST).date()) if status == "completed" else None
+                today = self.clock().astimezone(IST).date()
+                mapped = None
+                if status == "completed":
+                    mapped = outcome_from_extraction(ex.get("extracted_data"), today) or outcome_from_transcript(ex.get("transcript"), today)
                 self.timeline(s, conv, "VOICE_CALL_RESULT", status=status, outcome=(mapped or ("unclear",))[0],
                               duration=ex.get("conversation_duration"), cost=ex.get("total_cost"))
                 tenant = s.get(Tenant, conv.tenant_id)
@@ -488,7 +534,13 @@ class Service:
                     if res.ok:
                         st.setdefault("done", []).append(action)
                         st["status"] = {"rto": "rto", "opt_out": "opted_out"}.get(action, "resolved")
-                        st["outcome"], st["stage"] = action, "closed"
+                        st["outcome"], st["stage"], st["pending"], st["input"], st["menu"] = action, "closed", None, "none", None
+                        # Confirm in the chat too, so the customer has it in writing.
+                        eng = Engine(conv.ndr, st, self._ports(s, conv, tenant), self.brand_config(conv.brand))
+                        note = eng.voice_confirmation(action, payload, (res.result or {}))
+                        if note:
+                            self._add_msgs(s, conv, [note], "bot", "out")
+                        conv.needs_attention = False
                         self._sync_conv(conv, st)
                         s.commit()
                         continue

@@ -288,6 +288,15 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         res = svc.agent_action(conv_id, body.action, body.payload, body.agent)
         return {"ok": res.ok, "error": res.error_code, "result": res.result}
 
+    @app.post("/api/console/conversations/{conv_id}/call", dependencies=[Depends(console_auth)])
+    def call_now(conv_id: str):
+        if not svc.voice.enabled:
+            raise HTTPException(400, "voice is off: set BOLNA_API_KEY, BOLNA_AGENT_ID and VOICE_TEST_PHONE")
+        ex = svc.call_now(conv_id)
+        if ex is None:
+            raise HTTPException(409, "call not placed (opted out, finished, daily cap reached, or Bolna refused); see the timeline")
+        return {"execution_id": ex}
+
     @app.get("/api/console/metrics", dependencies=[Depends(console_auth)])
     def get_metrics(scope: str = "all"):
         with svc.db.Session() as s:
