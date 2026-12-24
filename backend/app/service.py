@@ -8,14 +8,14 @@ from __future__ import annotations
 import copy
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
 import httpx
 from sqlalchemy import event, func, select
 from sqlalchemy.orm.attributes import flag_modified
 
-from .agent.dates import IST
+from .agent.dates import IST, slot_open
 from .agent.engine import BrandConfig, Engine, WriteResult, new_state
 from .agent.lang import detect
 from .agent.llm import LLMRouter
@@ -543,7 +543,12 @@ class Service:
                         mapped = outcome_from_transcript(ex.get("transcript"), today)
                         via = "transcript" if mapped else None
                 customer_lines = sum(1 for r, _ in turns if r == "customer")
-                if mapped:
+                slot_gone = False
+                if mapped and mapped[0] == "reattempt" and not slot_open(date.fromisoformat(mapped[1]["date"]), mapped[1]["slot"], self.clock()):
+                    mapped, slot_gone = None, True  # agreed on the call, but that slot is over today
+                if slot_gone:
+                    why = "the slot agreed on the call is already over today"
+                elif mapped:
                     why = None
                 elif status != "completed":
                     why = f"call {status}"

@@ -119,8 +119,14 @@ class Engine:
     def _today(self) -> date:
         return D.today_ist(self.ports.now())
 
+    def _dates(self) -> list[date]:
+        return D.allowed_dates(self._today(), self.ports.now())
+
+    def _open_slots(self, d: date) -> list[str]:
+        return D.open_slots(d, self.ports.now())
+
     def _opts(self) -> str:
-        return fmt_options(D.allowed_dates(self._today()), self.L)
+        return fmt_options(self._dates(), self.L)
 
     def _ctx(self) -> dict[str, Any]:
         cust = self.ndr.get("customer") or {}
@@ -129,7 +135,7 @@ class Engine:
         return {
             "name": first, "brand": self.ndr.get("brand", "your"), "item": items[0].get("name", "parcel"),
             "cod": self.ndr.get("cod_amount", ""), "ops_contact": self.brand.ops_contact,
-            "last_day": fmt_date(D.allowed_dates(self._today())[-1], self.L),
+            "last_day": fmt_date(self._dates()[-1], self.L),
         }
 
     def say(self, key: str, **kw) -> str:
@@ -146,13 +152,15 @@ class Engine:
         return text
 
     def _day_menu(self) -> str:
-        dates = D.allowed_dates(self._today())
+        dates = self._dates()
         self.s["menu"], self.s["menu_dates"] = "day", [d.isoformat() for d in dates]
         return fmt_menu(dates, self.L)
 
     def _slot_menu(self) -> str:
-        self.s["menu"] = "slot"
-        return fmt_slot_menu(self.L)
+        d = self.s["slot"].get("date")
+        slots = self._open_slots(date.fromisoformat(d)) if d else list(D.SLOTS)
+        self.s["menu"], self.s["menu_slots"] = "slot", slots
+        return fmt_slot_menu(self.L, slots)
 
     def _allowed(self, action: str) -> bool:
         return action in self.brand.allowed_actions
@@ -279,7 +287,9 @@ class Engine:
         s = self.s
         s["inbound"] += 1
         self._last_text = text
-        lang = detect(text)
+        # A tapped option ("2. Friday, 25 Dec") is our own text, in whatever language the
+        # option labels use, so it says nothing about the customer's language.
+        lang = detect(text) if parse_choice(text) is None else None
         if lang and lang in self.brand.languages:
             s["lang"] = lang
         if s["status"] == "opted_out":
@@ -398,8 +408,9 @@ class Engine:
                 return self._slot_flow(Parsed())
             return [self.say("not_understood", question=self.say("ask_day_slot", options=self._day_menu()))]
         if menu == "slot":
-            if 1 <= n <= 3:
-                return self._slot_flow(Parsed(slot=("morning", "afternoon", "evening")[n - 1]))
+            slots = s.get("menu_slots") or list(D.SLOTS)
+            if 1 <= n <= len(slots):
+                return self._slot_flow(Parsed(slot=slots[n - 1]))
             return [self.say("not_understood", question=self._slot_menu())]
         return [self.say("not_understood", question=self.current_question())]
 
@@ -480,6 +491,18 @@ class Engine:
             elif not ok:
                 draft.pop("date")
                 return [self.say("date_out_of_range", options=self._day_menu())]
+        if draft.get("date") and draft.get("slot") and not D.slot_open(date.fromisoformat(draft["date"]), draft["slot"], self.ports.now()):
+            # Today's slot is already over (or about to be): never offer or book it.
+            gone = draft.pop("slot")
+            d = date.fromisoformat(draft["date"])
+            s["stage"] = "collect"
+            if self._open_slots(d):
+                q = self.say("ask_slot", date=fmt_date(d, self.L), slots=self._slot_menu())
+            else:
+                draft.pop("date")
+                draft["slot"] = gone
+                q = self.say("ask_day", slot=fmt_slot(gone, self.L), options=self._day_menu())
+            return [self.say("slot_passed", slot=fmt_slot(gone, self.L), question=q)]
         if draft.get("date") and draft.get("slot"):
             s["pending"] = {"action": "reattempt", "payload": {"date": draft["date"], "slot": draft["slot"]}}
             s["stage"] = "confirm"
@@ -551,6 +574,11 @@ class Engine:
         if act in s["done"] and act != "reattempt":
             s["pending"], s["stage"] = None, "closed"
             return [self.say("already_done")]
+        if act == "reattempt" and not D.slot_open(date.fromisoformat(pl["date"]), pl["slot"], self.ports.now()):
+            # The slot ran out while the customer was confirming: offer what's left instead.
+            s["pending"] = None
+            s["slot"] = {"date": pl["date"], "slot": pl["slot"]}
+            return self._slot_flow(Parsed())
         res = self.ports.write(act, pl)
         if not res.ok:
             if res.error_code in ("BAD_DATE", "BAD_SLOT"):

@@ -48,9 +48,9 @@ def fmt_menu(dates: list[date], lang: str) -> str:
     return "\n".join(f"{i}. {fmt_date(d, lang)}" for i, d in enumerate(dates, 1))
 
 
-def fmt_slot_menu(lang: str) -> str:
+def fmt_slot_menu(lang: str, slots: tuple | list = ("morning", "afternoon", "evening")) -> str:
     names = SLOT_NAMES.get(lang, SLOT_NAMES["en"])
-    return "\n".join(f"{i}. {names[s]}" for i, s in enumerate(("morning", "afternoon", "evening"), 1))
+    return "\n".join(f"{i}. {names[s]}" for i, s in enumerate(slots, 1))
 
 
 T: dict[str, dict[str, str]] = {
@@ -232,6 +232,12 @@ T: dict[str, dict[str, str]] = {
         "hinglish": "Hum Dellivery hain, aapke {brand} order ke delivery partner. Hum yahan kabhi OTP, password ya card details nahi maangte.\n{question}",
         "hi": "हम Dellivery हैं, आपके {brand} ऑर्डर के डिलीवरी पार्टनर। हम यहाँ कभी OTP, पासवर्ड या कार्ड की जानकारी नहीं माँगते।\n{question}",
         "ta": "நாங்கள் Dellivery, உங்கள் {brand} ஆர்டரின் டெலிவரி பார்ட்னர். இங்கே OTP, கடவுச்சொல் அல்லது கார்டு விவரங்களை ஒருபோதும் கேட்க மாட்டோம்.\n{question}",
+    },
+    "slot_passed": {
+        "en": "Sorry, the {slot} slot today has already passed.\n{question}",
+        "hinglish": "Sorry, aaj ka {slot} slot nikal chuka hai.\n{question}",
+        "hi": "माफ़ कीजिए, आज का {slot} स्लॉट निकल चुका है।\n{question}",
+        "ta": "மன்னிக்கவும், இன்றைய {slot} நேரம் முடிந்துவிட்டது.\n{question}",
     },
     "greeting": {
         "en": "Hi! This is Dellivery about your {brand} order.\n{question}",
