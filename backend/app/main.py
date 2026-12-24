@@ -31,17 +31,44 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(
 log = logging.getLogger("api")
 
 
+_HEX_ID = re.compile(r"\b[0-9a-f]{16,32}\b")
+
+
+def _mask_log_text(text: str) -> str:
+    """mask() for log lines, but keep our own hex ids (conversation ids) readable: digit runs
+    inside them are not pincodes or phone numbers."""
+    ids = []
+
+    def keep(m):
+        ids.append(m.group(0))
+        return f"\x00{len(ids) - 1}\x00"
+
+    out = mask(_HEX_ID.sub(keep, text))
+    return re.sub(r"\x00(\d+)\x00", lambda m: ids[int(m.group(1))], out)
+
+
 class PIIFilter(logging.Filter):
-    """Last line of defence: mask phones, emails and pincodes in every log line."""
+    """Last line of defence: mask phones, emails and pincodes in every log line.
+
+    Formatters such as uvicorn's access log read record.args by position (client, method,
+    path, version, status), so mask each argument in place instead of flattening the
+    message and dropping the args."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            msg = record.getMessage()
-        except Exception:  # noqa: BLE001
-            return True
-        masked = mask(msg)
-        if masked != msg:
-            record.msg, record.args = masked, ()
+            if isinstance(record.args, tuple) and record.args:
+                record.args = tuple(_mask_log_text(a) if isinstance(a, str) else a for a in record.args)
+                if isinstance(record.msg, str):
+                    record.msg = _mask_log_text(record.msg)
+            elif isinstance(record.args, dict) and record.args:
+                record.args = {k: _mask_log_text(v) if isinstance(v, str) else v for k, v in record.args.items()}
+            else:
+                msg = record.getMessage()
+                masked = _mask_log_text(msg)
+                if masked != msg:
+                    record.msg, record.args = masked, ()
+        except Exception:  # noqa: BLE001 - logging must never fail because of masking
+            pass
         return True
 
 

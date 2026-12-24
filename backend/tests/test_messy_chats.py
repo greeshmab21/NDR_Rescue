@@ -179,3 +179,30 @@ def test_my_address_is_wrong_asks_for_the_address(env):  # noqa: F811
     from app.agent.nlu import parse
     p = parse("Flat 12, Shanti Apts, near SBI ATM, Andheri East 400069")
     assert p.pincode == "400069" and "Andheri East" in p.line1
+
+
+
+@pytest.mark.parametrize("text,offset,slot", [
+    ("my cousin will be home once the sun goes down the day following tomorrow", 2, "evening"),
+    ("after tomorrow morning", 2, "morning"),
+    ("in two days, evening", 2, "evening"),
+    ("3 days from now afternoon", 3, "afternoon"),
+    ("kal ke baad shaam ko", 2, "evening"),
+    ("do din baad subah", 2, "morning"),
+    ("कल के बाद शाम", 2, "evening"),
+    ("दो दिन बाद सुबह", 2, "morning"),
+    ("naalaikku apram maalai", 2, "evening"),
+    ("நாளைக்கு அப்புறம் மாலை", 2, "evening"),
+    ("rendu naal kazhichu kaalai", 2, "morning"),
+    ("tomorrow evening", 1, "evening"),
+    ("kal shaam", 1, "evening"),
+    ("naalai maalai", 1, "evening"),
+])
+def test_longer_phrases_around_tomorrow(text, offset, slot):
+    p = parse(text)
+    assert (p.day_offset, p.slot) == (offset, slot)
+
+
+def test_day_after_a_weekday_is_not_guessed():
+    p = parse("the day after wednesday, evening")
+    assert p.day_offset is None and p.weekday is None and p.slot == "evening"

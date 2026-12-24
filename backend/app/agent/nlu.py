@@ -174,6 +174,14 @@ HUMAN_PAT = [r"\b(talk to (a )?(human|person|agent|someone)|call me|customer car
 
 # Day words: longest first so "day after tomorrow" wins over "tomorrow".
 DAY_WORDS = [
+    # Longer phrases that contain "tomorrow" / "kal" / "naalai" come first.
+    (r"\b(in|after) (3|three) days\b|\b(3|three) days (from (now|today)|later)\b", 3),
+    (r"\b(teen|3) din (baad|ke baad|mein)\b|तीन दिन (बाद|में)|3 दिन (बाद|में)", 3),
+    (r"மூன்று நாள் கழித்து|\b(moonu|3) naal (kazhichu|kalichu)\b", 3),
+    (r"\b(in|after) (2|two) days\b|\b(2|two) days (from (now|today)|later)\b", 2),
+    (r"\b(the )?day (after|following|next to|post) (tomorrow|tmrw|tmr)\b|\bafter tomorrow\b|\bnext to next day\b|\btomorrow'?s next day\b", 2),
+    (r"\b(kal ke baad|kal ke bad|kal ke agle din|do din baad|do din ke baad|2 din baad)\b|कल के बाद|कल के अगले दिन|दो दिन (बाद|में)|2 दिन बाद", 2),
+    (r"நாளைக்கு அப்புறம்|நாளைக்கு அடுத்த நாள்|நாளைக்கு மறுநாள்|இரண்டு நாள் கழித்து|\b(naalaikku apram|nalaiku apram|naalaiku aprom|naalai apram|rendu naal (kazhichu|kalichu))\b", 2),
     (r"day after tomorrow|day after tmrw|overmorrow", 2),
     (r"\b(parso|parson|parsoon)\b", 2),
     (r"परसों|परसो", 2),
@@ -202,9 +210,9 @@ WEEKDAYS = [
     (r"\b(sunday|sun|ravivar|raviwar|itwar|itvaar)\b|रविवार|ஞாயிறு", 6),
 ]
 SLOT_WORDS = [
-    (r"\b(morning|mrng|morn|subah|subha|savere|सुबह)\b|सुबह|காலை|காலையில்|\b(kaalai|kalai|kaalaila)\b", "morning"),
+    (r"\b(morning|mrng|morn|subah|subha|savere|sunrise|first thing|before (noon|lunch))\b|सुबह|காலை|காலையில்|\b(kaalai|kalai|kaalaila)\b", "morning"),
     (r"\b(afternoon|aftn|noon|dopahar|dopehar|lunch ?time)\b|दोपहर|மதியம்|\b(madhiyam|mathiyam|madhyanam)\b", "afternoon"),
-    (r"\b(evening|evng|eve|shaam|sham|night|raat|after office|after work)\b|शाम|रात|மாலை|இரவு|சாயங்காலம்|\b(maalai|malai|saayangaalam|sayangalam)\b", "evening"),
+    (r"\b(evening|evng|eve|shaam|sham|night|raat|after office|after work|sunset|sun goes down|sun sets|after dark|dusk|office ke baad|suraj dhalne)\b|शाम|रात|सूरज ढलने|மாலை|இரவு|சாயங்காலம்|\b(maalai|malai|saayangaalam|sayangalam)\b", "evening"),
 ]
 
 LANDMARK_SUFFIX = [r"\s+ke\s+(paas|pass|saamne|samne|peeche)$", r"\s*के\s+(पास|सामने|पीछे)$", r"\s*(அருகில்|அருகே|எதிரில்|பக்கத்தில்)$"]
@@ -422,6 +430,12 @@ def parse(text: str) -> Parsed:
         # "after 6" inside an address is unlikely; drop time parsing noise from house numbers
         if _parse_time_slot(tl) and not _has(tl, [pat for pat, _ in SLOT_WORDS]):
             p.slot = None
+    # "the day after Wednesday", "two days before Friday": we don't do arithmetic on weekdays,
+    # so drop the day rather than book the wrong one; the customer then picks from the day menu.
+    if re.search(r"\b(day|days|din)\s+(after|before|following|ke baad|pehle)\s+(the\s+)?(today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b"
+                 r"|\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|somvar|mangalvar|budhvar|guruvar|shukravar|shanivar)\s+(ke baad|ke pehle|se pehle)\b", tl_times):
+        p.day_offset = p.weekday = None
+        p.notes.append("relative_weekday")
     if not p.has_address_info and p.day_offset is None and p.weekday is None:
         p.dom, p.month = _parse_date(tl_times)
     # A bare number like "411021" or "Sorry, 411021 hai" is a pincode correction.

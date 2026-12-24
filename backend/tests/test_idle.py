@@ -62,3 +62,17 @@ def test_uptime_monitors_can_use_head(env):
     assert c.head("/").status_code == 200
     assert c.head("/console").status_code == 200
     assert queries == []
+
+
+def test_access_log_masking_keeps_uvicorn_formatter_working():
+    import logging
+    from uvicorn.logging import AccessFormatter
+    from app.main import PIIFilter
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+                            ("10.0.0.1:5000", "POST", "/api/chat/aac1b1bf767847ed/messages?phone=9876543210", "1.1", 200), None)
+    assert PIIFilter().filter(rec)
+    line = AccessFormatter('%(client_addr)s - "%(request_line)s" %(status_code)s').format(rec)
+    assert "aac1b1bf767847ed" in line and "9876543210" not in line and "200" in line
+    rec2 = logging.LogRecord("api", logging.INFO, __file__, 1, "customer %s pin %s", ("9876543210", "400013"), None)
+    PIIFilter().filter(rec2)
+    assert "9876543210" not in rec2.getMessage() and "400013" not in rec2.getMessage()
