@@ -16,7 +16,15 @@ def allowed_dates(today: date) -> list[date]:
     return [today + timedelta(days=i) for i in range(MAX_DAYS_AHEAD + 1) if (today + timedelta(days=i)).weekday() != 6]
 
 
-def resolve(today: date, day_offset: int | None = None, weekday: int | None = None) -> date | None:
+def resolve(today: date, day_offset: int | None = None, weekday: int | None = None,
+            dom: int | None = None, month: int | None = None) -> date | None:
+    if dom is not None:
+        # The next date on or after today with that day (and month, if given).
+        for k in range(0, 400):
+            d = today + timedelta(days=k)
+            if d.day == dom and (month is None or d.month == month):
+                return d
+        return None
     if day_offset is not None:
         return today + timedelta(days=day_offset)
     if weekday is not None:

@@ -293,8 +293,12 @@ class Service:
                         return []
                 prev_status = state.get("status")
                 eng = Engine(conv.ndr, state, self._ports(s, conv, tenant), self.brand_config(conv.brand))
+                flags_before = len(state.get("flags") or [])
                 replies = eng.handle(text)
                 self._add_msgs(s, conv, replies, "bot", "out")
+                if len(state.get("flags") or []) > flags_before and "complaint" in state["flags"][flags_before:]:
+                    # The courier's attempt is disputed: ops should see it even if the bot rebooks.
+                    self.timeline(s, conv, "CUSTOMER_COMPLAINT")
                 if prev_status == "handed_off" and state.get("status") != "handed_off":
                     # A late reply to a no-reply hand-off: the bot is back, ops no longer needs to act,
                     # and the reminder cycle starts again.

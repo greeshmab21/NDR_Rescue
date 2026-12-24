@@ -98,6 +98,9 @@ def test_legacy_handed_off_chat_retry_lists_every_option(env):  # noqa: F811
     v = c.get(f"/api/chat/{cid}").json()
     assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
     v = c.post(f"/api/chat/{cid}/messages", json={"text": "hi"}).json()
+    assert v["messages"][-1]["text"].startswith("Hi! This is Dellivery about your Plum order.\n1. Get it delivered")
+    assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
+    v = c.post(f"/api/chat/{cid}/messages", json={"text": "hmm"}).json()
     assert v["messages"][-1]["text"].startswith("Sorry, I didn't get that.\n1. Get it delivered")
     assert [o["label"] for o in v["options"]] == ["Get it delivered on a new date", "Cancel the order"]
 

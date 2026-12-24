@@ -115,3 +115,67 @@ def test_unclear_reply_says_so_politely(env):  # noqa: F811
     cid = start(c)
     r = say(c, cid, "???")[0]
     assert r.startswith("Sorry, I didn't get that") and "1. Get it delivered" in r
+
+
+@pytest.mark.parametrize("lang,text,expect", [
+    ("en", "hello", "Hi! This is Dellivery"),
+    ("en", "good morning", "Hi! This is Dellivery"),           # a greeting, not the morning slot
+    ("ta", "வணக்கம்", "வணக்கம்!"),
+    ("en", "where is my parcel right now?", "is with our courier"),
+    ("hinglish", "bhai kab aayega mera order", "courier ke paas hai"),
+    ("hi", "मेरा ऑर्डर कब आएगा", "कूरियर के पास"),
+    ("en", "your delivery guy was rude and never called me", "passed it on to our delivery team"),
+    ("en", "will you waive the COD charge if I take it?", "can't offer any discount"),
+    ("en", "next week please", "up to 3 days ahead"),
+    ("en", "deliver on the weekend", "up to 3 days ahead"),
+    ("en", "asap", "Which day should we deliver?"),
+])
+def test_unusual_first_messages(env, lang, text, expect):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = start(c, ndr(fake, "DLVODD000001", lang=lang))
+    r = say(c, cid, text)[0]
+    assert expect in r
+    assert c.get(f"/api/chat/{cid}").json()["status"] == "active"
+
+
+def test_complaint_is_logged_for_ops(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = start(c, ndr(fake, "DLVODD000002"))
+    say(c, cid, "nobody came, I was home all day")
+    assert any(e["type"] == "CUSTOMER_COMPLAINT" for e in c.get(f"/api/console/conversations/{cid}").json()["timeline"])
+
+
+def test_already_paid_goes_to_a_person(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = start(c, ndr(fake, "DLVODD000003", lang="hinglish"))
+    say(c, cid, "maine payment kar diya hai already")
+    assert c.get(f"/api/chat/{cid}").json()["status"] == "handed_off"
+
+
+@pytest.mark.parametrize("lang,msgs,booked", [
+    ("en", ["not tomorrow, wednesday evening", "yes"], {"date": "2026-12-23", "slot": "evening"}),
+    ("hinglish", ["kal subah nahi, shaam ko", "haan"], {"date": "2026-12-22", "slot": "evening"}),
+    ("hinglish", ["kal mat bhejna, budhvar ko bhejna shaam", "haan"], {"date": "2026-12-23", "slot": "evening"}),
+    ("hi", ["कल नहीं, परसों सुबह", "हाँ"], {"date": "2026-12-23", "slot": "morning"}),
+    ("ta", ["naalai vendam, wednesday evening", "sari"], {"date": "2026-12-23", "slot": "evening"}),  # not a cancel
+    ("en", ["23rd evening", "yes"], {"date": "2026-12-23", "slot": "evening"}),
+    ("en", ["deliver on 22/12 afternoon", "yes"], {"date": "2026-12-22", "slot": "afternoon"}),
+    ("en", ["24 dec morning", "yes"], {"date": "2026-12-24", "slot": "morning"}),
+    ("en", ["one", "two", "three", "yes"], {"date": "2026-12-22", "slot": "evening"}),
+])
+def test_ruled_out_days_dates_and_number_words(env, lang, msgs, booked):  # noqa: F811
+    c, fake, clock, svc = env
+    awb = ndr(fake, "DLVODD000010", lang=lang)
+    cid = start(c, awb)
+    for m in msgs:
+        say(c, cid, m)
+    assert fake.shipments[awb]["next_attempt"] == booked
+
+
+def test_my_address_is_wrong_asks_for_the_address(env):  # noqa: F811
+    c, fake, clock, svc = env
+    cid = start(c, ndr(fake, "DLVODD000011"))
+    assert "full address" in say(c, cid, "my address is wrong")[0]
+    from app.agent.nlu import parse
+    p = parse("Flat 12, Shanti Apts, near SBI ATM, Andheri East 400069")
+    assert p.pincode == "400069" and "Andheri East" in p.line1

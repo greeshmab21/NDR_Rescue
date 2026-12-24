@@ -62,12 +62,19 @@ class _MinuteBudget:
 
 
 class LLMRouter:
-    def __init__(self, transport: httpx.BaseTransport | None = None, timeout_s: float = 8.0):
+    def __init__(self, transport: httpx.BaseTransport | None = None, timeout_s: float | None = None):
         self.gemini_key = os.getenv("GEMINI_API_KEY")
-        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+        # Free-tier Flash-Lite on the Gemini Developer API (checked against Google's model and
+        # pricing pages, Dec 2026). Override with GEMINI_MODEL if Google renames it.
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.groq_key = os.getenv("GROQ_API_KEY")
         self.groq_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-        self._http = httpx.Client(timeout=timeout_s, transport=transport)
+        # A customer is waiting on the chat: a slow provider must not hold the reply. Each call
+        # gets a few seconds, and a provider that keeps failing is skipped for a while.
+        t = timeout_s if timeout_s is not None else float(os.getenv("LLM_TIMEOUT_S", "4"))
+        self._http = httpx.Client(timeout=httpx.Timeout(t, connect=2.0), transport=transport)
+        self._fails: dict[str, int] = {}
+        self._skip_until: dict[str, float] = {}
         self._gem_budget = _MinuteBudget(int(os.getenv("GEMINI_RPM", "12")))
         self._groq_budget = _MinuteBudget(int(os.getenv("GROQ_RPM", "8")))
         self.usage = Usage()
@@ -82,14 +89,22 @@ class LLMRouter:
         masked = mask(text, name=name, address=address, aggressive=True)
         user = json.dumps({"message": masked, "conversation_language": lang, "waiting_for": state.get("goal")}, ensure_ascii=False)
         for provider in ("gemini", "groq"):
+            if time.monotonic() < self._skip_until.get(provider, 0):
+                continue
             try:
                 raw = self._call(provider, user)
-            except Exception as exc:  # noqa: BLE001 - any provider failure falls through
+                parsed = self._to_parsed(raw) if isinstance(raw, dict) else None
+            except Exception as exc:  # noqa: BLE001 - any provider failure falls through to the rules
                 self.usage.failures += 1
+                self._fails[provider] = self._fails.get(provider, 0) + 1
+                if self._fails[provider] >= 3:
+                    self._skip_until[provider] = time.monotonic() + 300  # rest a failing provider for 5 min
+                    self._fails[provider] = 0
                 log.warning("llm %s failed: %s", provider, type(exc).__name__)
                 continue
-            if raw is not None:
-                return self._to_parsed(raw)
+            self._fails[provider] = 0
+            if parsed is not None:
+                return parsed
         return None
 
     # ------------------------------------------------------------ providers
@@ -101,15 +116,27 @@ class LLMRouter:
             body = {
                 "systemInstruction": {"parts": [{"text": SYSTEM}]},
                 "contents": [{"role": "user", "parts": [{"text": user}]}],
-                "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 120},
+                # Thinking tokens count against maxOutputTokens, so keep thinking minimal and
+                # leave room: the JSON answer itself is about 40 tokens.
+                "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 512,
+                                     "thinkingConfig": {"thinkingLevel": "minimal"}},
             }
-            r = self._http.post(url, json=body, headers={"x-goog-api-key": self.gemini_key})
+            headers = {"x-goog-api-key": self.gemini_key}
+            r = self._http.post(url, json=body, headers=headers)
+            if r.status_code == 400 and "thinking" in r.text.lower():
+                # A model without thinking controls: ask again without them.
+                body["generationConfig"].pop("thinkingConfig")
+                r = self._http.post(url, json=body, headers=headers)
             r.raise_for_status()
             data = r.json()
             meta = data.get("usageMetadata", {})
-            self._count("gemini", meta.get("promptTokenCount", 0), meta.get("candidatesTokenCount", 0))
-            text = data["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(text)
+            self._count("gemini", meta.get("promptTokenCount", 0),
+                        meta.get("candidatesTokenCount", 0) + meta.get("thoughtsTokenCount", 0))
+            parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            texts = [p["text"] for p in parts if p.get("text") and not p.get("thought")]
+            if not texts:
+                return None  # cut off (MAX_TOKENS) or blocked: the rules' answer stands
+            return json.loads(texts[-1])
         if provider == "groq":
             if not self.groq_key or not self._groq_budget.try_take():
                 return None

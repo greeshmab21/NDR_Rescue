@@ -171,7 +171,7 @@ def outcome_from_transcript(transcript: str | None, today: date) -> tuple[str, d
             result = ("rto", {"reason": "Customer declined on voice call"})
         elif p.prepaid:
             result = ("prepaid", {"mode": "prepaid"})
-        d = D.resolve(today, p.day_offset, p.weekday)
+        d = D.resolve(today, p.day_offset, p.weekday, p.dom, p.month)
         if d is not None:
             day = d
         if p.slot:
@@ -179,7 +179,7 @@ def outcome_from_transcript(transcript: str | None, today: date) -> tuple[str, d
         if p.affirm and not p.negate and last_bot is not None and not (p.stop or p.refuse or p.prepaid):
             # Only a full read-back (a day AND a slot) counts, so a "yes" to "Is this a good
             # time to talk?" or "Can we deliver tomorrow?" books nothing on its own.
-            bd = D.resolve(today, last_bot.day_offset, last_bot.weekday)
+            bd = D.resolve(today, last_bot.day_offset, last_bot.weekday, last_bot.dom, last_bot.month)
             if bd is not None and last_bot.slot and d is None and not p.slot:
                 day, slot = bd, last_bot.slot
         if day is not None and slot and (result is None or result[0] == "reattempt"):

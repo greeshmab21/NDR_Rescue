@@ -42,3 +42,41 @@ def test_disabled_without_keys(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     assert LLMRouter().understand("hmm", "en", {}) is None
+
+
+def test_gemini_thinking_parts_and_cutoff(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    bodies, answer = [], {}
+
+    def handler(req: httpx.Request):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json=answer)
+
+    r = LLMRouter(transport=httpx.MockTransport(handler))
+    answer.update({"candidates": [{"content": {"parts": [{"text": "thinking...", "thought": True},
+                                                         {"text": json.dumps({"intent": "refuse"})}]}}],
+                   "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "thoughtsTokenCount": 30}})
+    assert r.understand("nope", "en", {}).refuse
+    cfg = bodies[0]["generationConfig"]
+    assert cfg["thinkingConfig"] == {"thinkingLevel": "minimal"} and cfg["maxOutputTokens"] >= 256
+    assert r.usage.output_tokens == 35
+    answer.clear()
+    answer.update({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}]})
+    assert r.understand("hmm", "en", {}) is None   # cut off: the rules' answer stands
+
+
+def test_slow_or_failing_gemini_never_breaks_a_reply(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append(1)
+        raise httpx.ReadTimeout("slow", request=req)
+
+    r = LLMRouter(transport=httpx.MockTransport(handler))
+    for _ in range(5):
+        assert r.understand("hmm", "en", {}) is None
+    assert len(calls) == 3   # after 3 failures in a row Gemini is rested for 5 minutes
+    assert r._http.timeout.read <= 4

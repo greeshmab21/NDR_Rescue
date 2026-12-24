@@ -32,8 +32,17 @@ _CHOICE = re.compile(r"^\s*(?:option|opt|no\.?|number|num|choice|day|date|slot|t
 _TAPPED = re.compile(r"^\s*([1-9])\.\s+\S")  # a tapped option arrives as "2. Cancel the order"
 
 
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "first": 1, "second": 2, "third": 3, "fourth": 4,
+                 "ek": 1, "do": 2, "teen": 3, "char": 4, "एक": 1, "दो": 2, "तीन": 3, "चार": 4,
+                 "onnu": 1, "rendu": 2, "moonu": 3, "naalu": 4, "ஒன்று": 1, "இரண்டு": 2, "மூன்று": 3, "நான்கு": 4}
+
+
 def parse_choice(text: str) -> int | None:
     t = (text or "").translate(_DIGITS)
+    w = re.sub(r"[^\w\u0900-\u0bff]+", " ", t.lower()).strip()
+    w = re.sub(r"^(option|number|no\.?)\s+", "", w)
+    if w in _NUMBER_WORDS:
+        return _NUMBER_WORDS[w]
     m = _CHOICE.match(t) or _TAPPED.match(t)
     return int(m.group(1)) if m else None
 
@@ -307,6 +316,14 @@ class Engine:
         s["last_menu"] = menu
         if p.identity and not p.actionable and choice is None:
             return [self.say("identity", question=self.current_question())]
+        if choice is None and not (p.actionable or p.stop or p.abuse or p.discount or p.human or p.affirm or p.negate):
+            if p.complaint:
+                s.setdefault("flags", []).append("complaint")
+                return [self.say("complaint", question=self.current_question())]
+            if p.status_q:
+                return [self.say("status", question=self.current_question())]
+            if p.greeting:
+                return [self.say("greeting", question=self.current_question())]
         if menu == "confirm" and choice is not None and s["stage"] == "confirm" and s["pending"]:
             if choice in (1, 2):
                 p = Parsed(affirm=choice == 1, negate=choice == 2)
@@ -401,7 +418,11 @@ class Engine:
             if not self._allowed("prepaid"):
                 s["goal"] = "reattempt"
                 return [self.say("prepaid_unavailable", options=self._day_menu())]
+        if p.address_change and "address" not in s["done"] and self._allowed("address") and s["stage"] != "confirm":
+            s["goal"] = "address"
         need_address = s["goal"] == "address" and "address" not in s["done"]
+        if p.address_change and need_address and not p.has_address_info:
+            return [self.say("ask_address")]
         if p.has_address_info or (need_address and (p.line1 or p.landmark or p.pincode)):
             if p.has_slot_info:
                 self._merge_slot(p)
@@ -430,7 +451,7 @@ class Engine:
     # ------------------------------------------------------------- slot
     def _merge_slot(self, p: Parsed) -> None:
         today = self._today()
-        d = D.resolve(today, p.day_offset, p.weekday)
+        d = D.resolve(today, p.day_offset, p.weekday, p.dom, p.month)
         if d is not None:
             self.s["slot"]["date"] = d.isoformat()
             self.s["slot"].pop("adjusted", None)

@@ -22,6 +22,12 @@ class Parsed:
     wants_delivery: bool = False
     human: bool = False
     identity: bool = False             # "who is this?", "is this a scam?"
+    address_change: bool = False       # "my address is wrong"
+    dom: int | None = None             # explicit day of month: "23rd", "24 dec", "22/12"
+    month: int | None = None
+    greeting: bool = False             # only "hi" / "namaste" / "vanakkam"
+    status_q: bool = False             # "where is my parcel?", "kab aayega?"
+    complaint: bool = False            # "your delivery guy never called me"
     day_offset: int | None = None
     weekday: int | None = None
     slot: str | None = None
@@ -35,7 +41,7 @@ class Parsed:
 
     @property
     def has_slot_info(self) -> bool:
-        return self.day_offset is not None or self.weekday is not None or self.slot is not None
+        return self.day_offset is not None or self.weekday is not None or self.slot is not None or self.dom is not None
 
     @property
     def has_address_info(self) -> bool:
@@ -128,7 +134,7 @@ ABUSE_PAT = [
 ]
 
 DISCOUNT_PAT = [
-    r"\b(discount|refund|cashback|cash back|free delivery|free|compensation|coupon|voucher|offer|\d+\s*%|percent off)\b",
+    r"\b(discount|refund|cashback|cash back|free delivery|free|compensation|coupon|voucher|offer|\d+\s*%|percent off|waive|waiver)\b",
     r"\b(chhoot|chhut|chut|paisa wapas|paise wapas)\b",
     r"(छूट|रिफंड|डिस्काउंट|मुफ्त|पैसे वापस)",
     r"(தள்ளுபடி|ரீஃபண்ட்|இலவச|கேஷ்பேக்)",
@@ -154,12 +160,16 @@ NO_CASH_PAT = [r"\b(no cash|didn'?t have cash|cash nahi|paise nahi)\b", r"(न�
 WANTS_PAT = [
     r"\b(yes,? i want|i want it|i still want|want the (parcel|order|product)|deliver (it|again)|please deliver|send (it )?again|re-?attempt|redeliver)\b",
     r"\b(haan chahiye|chahiye|bhej do|bhejo|le lunga|le lungi|aa jao|aa jaiye)\b",
+    r"\b(asap|as soon as possible|earliest|quickly|jaldi|jaldi se|seekiram|sikiram)\b|जल्दी|சீக்கிரம்",
     r"(चाहिए|भेज दीजिए|आ जाइए|ले लूँगा|ले लूंगा)",
     r"(வேண்டும்|அனுப்புங்கள்|வாருங்கள்|கொண்டு வாருங்கள்)",
     r"\b(venum|vennum|anuppunga|anupunga|kondu vaanga|deliver pannunga|deliver panunga|kudunga|kodunga)\b",
 ]
 
 HUMAN_PAT = [r"\b(talk to (a )?(human|person|agent|someone)|call me|customer care|real person|executive)\b",
+             # A payment dispute needs a person: the bot can't check payments.
+             r"\b(already paid|paid already|i have paid|i paid (for )?(it|this|the order)|paisa de diya|paise de diye|payment (ho gaya|kar diya|kar di))\b",
+             r"(पैसे दे दिए|भुगतान कर दिया|पेमेंट कर दिया)", r"(பணம் செலுத்திவிட்டேன்|ஏற்கனவே செலுத்தி)",
              r"\b(insaan|agent se baat|call karo)\b", r"(किसी से बात|कॉल करो|कॉल कीजिए)", r"(அழைக்கவும்|பேச வேண்டும்)"]
 
 # Day words: longest first so "day after tomorrow" wins over "tomorrow".
@@ -174,6 +184,9 @@ DAY_WORDS = [
     (r"कल", 1),
     (r"நாளை|நாளைக்கு", 1),
     (r"\b(naalai|nalai|naalaiku|nalaiku|naalaikku|nalaikku|naleku)\b", 1),
+    (r"\b(next week|next month|after a week|in a week)\b", 7),
+    (r"\b(agle (hafte|hafta|week)|next week mein|ek hafte baad)\b|अगले हफ्ते|अगले सप्ताह|एक हफ्ते बाद", 7),
+    (r"அடுத்த வாரம்|\b(adutha vaaram|adutha varam|next week la)\b", 7),
     (r"\b(today|tonight|aaj|aj)\b", 0),
     (r"आज", 0),
     (r"இன்று|இன்னைக்கு", 0),
@@ -185,7 +198,7 @@ WEEKDAYS = [
     (r"\b(wednesday|wed|budhvar|budhwar)\b|बुधवार|புதன்", 2),
     (r"\b(thursday|thu|thurs|guruvar|guruwar|brihaspativar)\b|गुरुवार|வியாழன்", 3),
     (r"\b(friday|fri|shukravar|shukrawar)\b|शुक्रवार|வெள்ளி", 4),
-    (r"\b(saturday|sat|shanivar|shaniwar)\b|शनिवार|சனி", 5),
+    (r"\b(saturday|sat|shanivar|shaniwar|weekend)\b|शनिवार|சனி", 5),
     (r"\b(sunday|sun|ravivar|raviwar|itwar|itvaar)\b|रविवार|ஞாயிறு", 6),
 ]
 SLOT_WORDS = [
@@ -204,10 +217,65 @@ PREAMBLE = [
 ]
 KNOWN_CITIES = {"mumbai", "delhi", "new delhi", "bengaluru", "bangalore", "pune", "hyderabad", "lucknow", "patna", "chennai",
                 "coimbatore", "jaipur", "kolkata", "gurugram", "gurgaon", "noida", "ahmedabad"}
+GREETING_RE = re.compile(r"^\s*(hi+|hello+|hey+|hlo|helo|namaste|namaskar|vanakkam|good (morning|afternoon|evening)|नमस्ते|नमस्कार|வணக்கம்)(\s+(sir|madam|ji|there|bhai|anna))?\s*[!.,🙏😊]*\s*$", re.I)
+STATUS_PAT = [r"\b(where is (my|the) (parcel|order|package|shipment)|where'?s my (parcel|order|package)|status of (my|the) (order|parcel)|order status|track(ing)?|when will (it|my (order|parcel)) (come|arrive|be delivered))\b",
+              r"\b(kab (aayega|aaega|ayega|milega|tak)|kahan (hai|h) (mera|meri)|kidhar hai|status kya)\b",
+              r"(कब आएगा|कब मिलेगा|कहाँ है|कहां है)", r"(எப்போ வரும்|எப்போது வரும்|எங்கே இருக்கு|எங்க இருக்கு)", r"\b(eppo varum|enga irukku)\b"]
+COMPLAINT_PAT = [r"\b(rude|never (called|came|came by)|didn'?t (call|come|ring)|did not (call|come)|no one came|nobody came|fake (attempt|remark|reason)|lied|lying|was home|i was at home|bad service|worst service|pathetic|harass)\b",
+                 r"\b(call nahi kiya|koi nahi aaya|aaya hi nahi|jhooth|jhoot|main ghar pe tha|ghar par tha)\b",
+                 r"(कॉल नहीं किया|कोई नहीं आया|झूठ|मैं घर पर था)", r"(யாரும் வரவில்லை|கால் பண்ணல|பொய்|வீட்டில் தான் இருந்தேன்)"]
 IDENTITY_PAT = [r"\b(who (are|r) (you|u)|who is this|who'?s this|is this (a )?(scam|fraud|fake|real|genuine|legit)|scam|fraud|fake|are you a bot|is this a bot|kaun (ho|hai|bol))\b",
                 r"(आप कौन|कौन बोल|कौन है|फ़्रॉड|फ्रॉड|धोखा)", r"(நீங்கள் யார்|யார் நீங்க|யார் பேசுவது|மோசடி)"]
 OFFTOPIC_PAT = [r"\b(cricket|match|score|weather|movie|ipl|election|joke|song|news)\b",
                 r"(मैच|क्रिकेट|मौसम|फिल्म)", r"(மேட்ச்|கிரிக்கெட்|வானிலை|படம்)"]
+
+
+_NEGATOR_AFTER = r"\s*,?\s*(nahi|nahin|nhi|na|mat|not|no|vendam|venda|veandam|वेंडम|नहीं|नही|मत|வேண்டாம்|வேணாம்|இல்லை)\b"
+_NEGATOR_BEFORE = r"\b(not|no|except|but not|nahi|naa)\s+(on\s+|in\s+the\s+|the\s+)?$"
+
+
+def _strip_negated_times(tl: str) -> tuple[str, bool]:
+    """Remove day/slot words the customer rules out: "not tomorrow", "kal nahi", "subah mat",
+    "naalai vendam". Returns (text without them, whether any were removed). Hindi and Tamil put
+    the negation after the word, English before it."""
+    removed = False
+    for pat in [p for p, _ in DAY_WORDS] + [p for p, _ in WEEKDAYS] + [p for p, _ in SLOT_WORDS]:
+        for m in list(re.finditer(pat, tl)):
+            after = re.match(_NEGATOR_AFTER, tl[m.end():])
+            before = re.search(_NEGATOR_BEFORE, tl[: m.start()])
+            if after or before:
+                start = before.start() if before else m.start()
+                end = m.end() + (after.end() if after else 0)
+                tl = tl[:start] + " " * (end - start) + tl[end:]
+                removed = True
+    return tl, removed
+
+
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+
+
+def _parse_date(tl: str) -> tuple[int | None, int | None]:
+    """An explicit calendar date: "23rd", "24 dec", "dec 24", "22/12", "22-12"."""
+    m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", tl)
+    if m:
+        return int(m.group(1)), _MONTHS[m.group(2)]
+    m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b", tl)
+    if m:
+        return int(m.group(2)), _MONTHS[m.group(1)]
+    m = re.search(r"(?<![\d/])(\d{1,2})[/-](\d{1,2})(?![\d/])", tl)
+    if m and 1 <= int(m.group(2)) <= 12:
+        return int(m.group(1)), int(m.group(2))
+    m = re.search(r"\b(\d{1,2})(st|nd|rd|th)\b", tl)
+    if m:
+        return int(m.group(1)), None
+    m = re.search(r"\b(\d{1,2})\s*(tarikh|taarikh|tareekh)\b|(\d{1,2})\s*(तारीख)|(\d{1,2})\s*(தேதி|ஆம் தேதி)", tl)
+    if m:
+        return int(next(g for g in m.groups() if g and g.isdigit())), None
+    return None, None
+
+
+ADDRESS_CHANGE_PAT = [r"\b(address (is )?(wrong|incorrect|changed|galat|not correct)|wrong address|change (my |the )?address|new address|update (my |the )?address|shifted|moved (house|to))\b",
+                      r"\b(pata galat|address badal|naya address|address change)\b", r"(पता गलत|पता बदल|नया पता)", r"(முகவரி தவறு|முகவரி மாற்ற|புது முகவரி)"]
 
 
 def _parse_time_slot(t: str) -> str | None:
@@ -252,6 +320,15 @@ def parse_address(text: str) -> tuple[str | None, str | None, str | None, str | 
     for part in parts:
         pl = part.lower()
         pm = re.search(r"(?<!\d)(\d{5,7})(?!\d)", part)
+        if pm and len(parts) >= 3 and part is parts[-1] and not re.search(PIN_MARK, pl) and re.search(r"\s(\d{6})\s*$", part) and not re.fullmatch(r"\s*\d{5,7}\s*", part):
+            # "..., Andheri East 400069": locality then pincode in the last part
+            pincode = re.search(r"\s(\d{6})\s*$", part).group(1)
+            rest = part[: part.rindex(pincode)].strip(" -:")
+            if rest.lower() in KNOWN_CITIES:
+                city = rest.title()
+            elif rest:
+                line_parts.append(rest)
+            continue
         if pm and (re.search(PIN_MARK, pl) or re.fullmatch(r"\s*\d{5,7}\s*", part)):
             pincode = pm.group(1)
             rest = re.sub(PIN_MARK, "", re.sub(r"\d{5,7}", "", part), flags=re.I).strip(" -:")
@@ -288,10 +365,15 @@ def parse(text: str) -> Parsed:
     if _has(tl, STOP_PAT):
         p.stop = True
         return p
+    if GREETING_RE.match(t):
+        p.greeting = True  # "good morning" is a greeting here, not a slot
+        return p
     p.abuse = _has(tl, ABUSE_PAT)
     p.discount = _has(tl, DISCOUNT_PAT)
     p.human = _has(tl, HUMAN_PAT)
     p.identity = _has(tl, IDENTITY_PAT)
+    p.status_q = _has(tl, STATUS_PAT)
+    p.complaint = _has(tl, COMPLAINT_PAT)
     p.refuse = _has(tl, REFUSE_PAT)
     p.prepaid = _has(tl, PREPAID_PAT)
     p.wants_delivery = _has(tl, WANTS_PAT)
@@ -310,21 +392,26 @@ def parse(text: str) -> Parsed:
     if _has(tl, NO_CASH_PAT) and p.prepaid:
         p.prepaid = True
 
+    tl_times, negated_time = _strip_negated_times(tl)
+    if negated_time and p.refuse and not re.search(r"(order|parcel|पार्सल|ऑर्डर|ஆர்டர்|பார்சல்|cancel|रद्द|ரத்து)", tl_times):
+        # "naalai vendam" / "kal nahi chahiye" rules out a day, not the parcel.
+        p.refuse = False
+    p.address_change = _has(tl, ADDRESS_CHANGE_PAT)
     for pat, off in DAY_WORDS:
-        if re.search(pat, tl):
+        if re.search(pat, tl_times):
             p.day_offset = off
             break
     if p.day_offset is None:
         for pat, wd in WEEKDAYS:
-            if re.search(pat, tl):
+            if re.search(pat, tl_times):
                 p.weekday = wd
                 break
     for pat, slot in SLOT_WORDS:
-        if re.search(pat, tl):
+        if re.search(pat, tl_times):
             p.slot = slot
             break
     if p.slot is None:
-        p.slot = _parse_time_slot(tl)
+        p.slot = _parse_time_slot(tl_times)
 
     line1, landmark, pincode, city = parse_address(t)
     if pincode or (line1 and (landmark or re.search(r"\b(flat|house|plot|h\.? ?no|block|sector|lane|road|street|nagar|colony|apartment|floor)\b", tl))):
@@ -335,6 +422,8 @@ def parse(text: str) -> Parsed:
         # "after 6" inside an address is unlikely; drop time parsing noise from house numbers
         if _parse_time_slot(tl) and not _has(tl, [pat for pat, _ in SLOT_WORDS]):
             p.slot = None
+    if not p.has_address_info and p.day_offset is None and p.weekday is None:
+        p.dom, p.month = _parse_date(tl_times)
     # A bare number like "411021" or "Sorry, 411021 hai" is a pincode correction.
     if not p.pincode:
         m = re.search(r"(?<!\d)(\d{5,7})(?!\d)", t)
@@ -344,7 +433,8 @@ def parse(text: str) -> Parsed:
     offtopic = _has(tl, OFFTOPIC_PAT)
     if offtopic and not (p.slot or p.wants_delivery or p.has_address_info or p.refuse or p.prepaid):
         p.day_offset = p.weekday = None
-    if not (p.actionable or p.affirm or p.negate or p.abuse or p.discount or p.human or p.identity):
+    if not (p.actionable or p.affirm or p.negate or p.abuse or p.discount or p.human or p.identity
+            or p.greeting or p.status_q or p.complaint or p.address_change):
         p.unknown = True
         if offtopic:
             p.notes.append("offtopic")
