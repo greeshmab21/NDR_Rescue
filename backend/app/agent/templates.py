@@ -153,6 +153,12 @@ T: dict[str, dict[str, str]] = {
         "hi": "धन्यवाद। 6 अंकों का पिनकोड क्या है?",
         "ta": "நன்றி. 6 இலக்க பின்கோடு என்ன?",
     },
+    "ask_street": {
+        "en": "Thanks. And the street or area name?",
+        "hinglish": "Shukriya. Aur gali ya area ka naam?",
+        "hi": "धन्यवाद। और गली या इलाके का नाम?",
+        "ta": "நன்றி. தெரு அல்லது பகுதியின் பெயர்?",
+    },
     "ask_city": {
         "en": "Thanks. Which city is this address in?",
         "hinglish": "Shukriya. Yeh address kis sheher mein hai?",

@@ -360,6 +360,12 @@ class Engine:
 
         if s["stage"] == "confirm" and s["pending"] and s["pending"]["action"] == "address" and not (p.affirm or p.negate or p.refuse or p.stop):
             x = AD.extract(self._last_text)
+            plain = AD._tidy(self._last_text)
+            if (not s["pending"]["payload"].get("landmark") and not re.search(r"\d", plain) and len(plain.split()) <= 5
+                    and not any(x.get(k) for k in ("pincode", "city", "bad_pin")) and plain
+                    and not re.fullmatch(r"(h+m+|ok+|okay|k|hmm ok)", plain, re.I)):
+                # "kidzee" typed at the read-back of an address with no landmark: that's the landmark
+                x = {"landmark": x.get("landmark") or plain}
             bare_number = x.get("line1") and re.fullmatch(r"[\d/ -]{1,6}", x["line1"]) and not any(x.get(k) for k in ("landmark", "pincode", "city"))
             if any(x.get(k) for k in ("line1", "landmark", "pincode", "city", "bad_pin")) and not bare_number:
                 # A correction typed at the read-back: apply it to what we have.
@@ -552,6 +558,9 @@ class Engine:
     def _address_question(self) -> str:
         """Ask for the next missing part of the address."""
         s, a = self.s, self.s["addr"]
+        if not a.get("line1") and a.get("house_no"):
+            s["addr_ask"] = "street"
+            return self.say("ask_street")
         if not a.get("line1"):
             s["addr_ask"] = "line1" if (a.get("pincode") or a.get("landmark") or a.get("city")) else "full"
             return self.say("ask_line1") if s["addr_ask"] == "line1" else self.say("ask_address")
@@ -594,7 +603,10 @@ class Engine:
         no_lm = p.negate or text.lower() == render("no_landmark", self.L).lower() or bool(
             re.fullmatch(r"\s*(no|none|nothing|nope|na|nahi|nahin|koi nahi|no landmark|nothing nearby|இல்லை|नहीं|कोई नहीं)[\s.!]*", text, re.I))
         gained = False
-        if ask == "landmark" and not (x.get("pincode") or x.get("city") or x.get("bad_pin")):
+        filler = bool(re.fullmatch(r"\s*(h+m+|hm+|ok+|okay|k|haan|han|ha|ji|yes|yeah|ya|sure|theek|thik|hmm ok|sari|seri|aamaa|சரி|ம்+|ஆமா|ஆம்|हम्म|हाँ|हां|ठीक|जी)[\s.!?]*", text, re.I))
+        if ask == "landmark" and filler and not no_lm:
+            x = {}  # "hmm" / "ok" is not a landmark: ask again
+        elif ask == "landmark" and not (x.get("pincode") or x.get("city") or x.get("bad_pin")):
             if no_lm:
                 a["landmark"] = ""
             else:
@@ -602,6 +614,8 @@ class Engine:
             s["landmark_asked"] = True
             gained = True
             x = {}
+        elif ask == "street" and not (x.get("pincode") or x.get("city")) and re.search(r"[^\W\d_]", text) and not filler:
+            x = dict(x, line1=f"{a.pop('house_no', '')}, {x.get('line1') or x.get('rest') or AD._tidy(text)}".strip(", "))
         elif ask == "line1" and not x.get("line1") and (x.get("rest") or re.search(r"\w", text)) and not (x.get("pincode") or x.get("city")):
             x = dict(x, line1=x.get("rest") or AD._tidy(text))
         elif ask == "city" and not x.get("city") and re.search(r"[^\W\d_]", text) and not x.get("pincode"):
@@ -612,6 +626,11 @@ class Engine:
             x = dict(x, landmark=x["line1"], line1=None)
         if x.get("line1") and a.get("line1") and ask != "line1" and not AD._STREET.search(x["line1"]):
             x = dict(x, line1=None)  # "Sorry, ... hai" next to a pincode is not a new street
+        if x.get("line1") and re.fullmatch(r"\s*[\w/-]*\d[\w/-]*\s*", x["line1"]) and not a.get("line1"):
+            # "685" alone: the house number without the street
+            a["house_no"] = x["line1"].strip()
+            x = dict(x, line1=None)
+            gained = True
         if x.get("line1"):
             a["line1"] = x["line1"]
             gained = True
@@ -650,6 +669,9 @@ class Engine:
                 return [self.say("address_handoff")]
             return [self.say("not_understood", question=self._address_question())]
         s["addr_tries"] = 0
+        if ask == "landmark" and a.get("landmark") is None and not s.get("lm_reasked"):
+            # The landmark question was answered with other parts: ask it once more later.
+            s["landmark_asked"], s["lm_reasked"] = False, True
         if not (a.get("line1") and (a.get("landmark") is not None or s["landmark_asked"]) and a.get("pincode") and a.get("city")):
             if a.get("landmark") is None and s["landmark_asked"] and a.get("line1") and a.get("pincode") and a.get("city"):
                 a["landmark"] = ""

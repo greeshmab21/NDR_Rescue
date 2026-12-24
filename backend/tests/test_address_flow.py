@@ -73,3 +73,27 @@ def test_keeps_asking_then_hands_over(addr_env):
 def test_yes_to_unserviceable_pincode_goes_to_a_person(addr_env):
     addr, r, v = chat(addr_env, "hinglish", ["ghar 22, sector 5 , noida", "nahi", "201301", "haan"])
     assert "deliver nahi karte" in r[2] and v["status"] == "handed_off"
+
+
+def test_pincode_given_for_landmark_asks_landmark_again(addr_env):
+    addr, r, v = chat(addr_env, "hinglish", ["685, btm layout , bangalore", "560076", "kidzee", "haan"])
+    assert "landmark" in r[1].lower() and r[2].startswith("Confirm kar dein")
+    assert addr["landmark"] == "kidzee"
+
+
+def test_landmark_typed_at_the_read_back(addr_env):
+    addr, r, v = chat(addr_env, "en", ["685, btm layout, bangalore 560076", "no landmark", "kidzee", "yes"])
+    assert "near kidzee" in r[2]
+    assert addr["landmark"] == "kidzee"
+
+
+def test_house_number_alone_asks_for_the_street(addr_env):
+    addr, r, v = chat(addr_env, "ta", ["685", "btm layout", "இல்லை", "560076", "ஆம்"])
+    assert "தெரு" in r[0]
+    assert addr["line1"] == "685, btm layout" and addr["city"] == "Bengaluru"
+
+
+def test_filler_is_not_a_landmark(addr_env):
+    addr, r, v = chat(addr_env, "ta", ["685, btm layout, bangalore", "hmm", "ok", "kidzee", "560076", "ஆம்"])
+    assert "அடையாளம்" in r[1] and "அடையாளம்" in r[2]
+    assert addr["landmark"] == "kidzee"
