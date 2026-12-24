@@ -19,6 +19,7 @@ from . import dates as D
 from .lang import detect, opener_language
 from .nlu import Parsed, parse
 from .safety import violates_promise_policy
+from . import address as AD
 from .templates import fmt_address, fmt_date, fmt_menu, fmt_options, fmt_slot, fmt_slot_menu, render
 
 log = logging.getLogger("agent")
@@ -170,10 +171,7 @@ class Engine:
         if s["stage"] == "confirm" and s["pending"]:
             return self._confirm_text()
         if s["goal"] == "address" and "address" not in s["done"]:
-            a = s["addr"]
-            if a.get("line1") and a.get("landmark") is not None and not a.get("pincode"):
-                return self.say("ask_pincode")
-            return self.say("ask_address")
+            return self._address_question()
         legacy = "menu" not in s and "last_menu" not in s  # chat started before numbered options
         if (s.get("last_menu") == "main" or s.get("menu") == "main" or legacy) and s["stage"] == "await_reply":
             return self._main_question()
@@ -290,6 +288,11 @@ class Engine:
         # A tapped option ("2. Friday, 25 Dec") is our own text, in whatever language the
         # option labels use, so it says nothing about the customer's language.
         lang = detect(text) if parse_choice(text) is None else None
+        if lang and s["goal"] == "address" and "address" not in s["done"] and s["stage"] != "confirm" \
+                and not re.search(r"[\u0900-\u097F\u0B80-\u0BFF]", text):
+            # A house number, landmark or pincode in Roman script says little about the
+            # customer's language; only Hindi or Tamil script switches it here.
+            lang = None
         if lang and lang in self.brand.languages:
             s["lang"] = lang
         if s["status"] == "opted_out":
@@ -355,6 +358,13 @@ class Engine:
                 q = self._main_question() if menu in (None, "main") and s["goal"] != "address" else self.current_question()
                 return [replies[0] + "\n" + q]
 
+        if s["stage"] == "confirm" and s["pending"] and s["pending"]["action"] == "address" and not (p.affirm or p.negate or p.refuse or p.stop):
+            x = AD.extract(self._last_text)
+            bare_number = x.get("line1") and re.fullmatch(r"[\d/ -]{1,6}", x["line1"]) and not any(x.get(k) for k in ("landmark", "pincode", "city"))
+            if any(x.get(k) for k in ("line1", "landmark", "pincode", "city", "bad_pin")) and not bare_number:
+                # A correction typed at the read-back: apply it to what we have.
+                s["pending"], s["stage"], s["addr_ask"] = None, "collect", "fix"
+                return replies + self._address_input(x, p)
         if s["stage"] == "confirm" and s["pending"]:
             changed = p.has_slot_info or p.has_address_info or p.refuse or p.prepaid
             if p.affirm and not changed:
@@ -366,8 +376,9 @@ class Engine:
                     s["goal"] = "reattempt"
                     return replies + [self.say("ask_day_slot", options=self._day_menu())]
                 if pending == "address":
-                    s["addr"], s["landmark_asked"] = {}, False
-                    return replies + [self.say("what_to_change") + " " + self.say("ask_address")]
+                    # Keep what we have: the customer fixes one part, or sends it all again.
+                    s["goal"], s["addr_ask"] = "address", "fix"
+                    return replies + [self._address_fix_menu()]
                 if pending == "reattempt":
                     s["slot"] = {}
                     return replies + [self.say("what_to_change") + "\n" + self.say("ask_day_slot", options=self._day_menu())]
@@ -386,6 +397,20 @@ class Engine:
     # ------------------------------------------------------------- numbered menus
     def _menu_choice(self, menu: str, n: int) -> list[str]:
         s = self.s
+        if menu == "addr_fix":
+            part = {1: "line1", 2: "landmark", 3: "pincode", 4: "city"}.get(n)
+            if part:
+                s["addr"].pop(part, None)
+                if part == "landmark":
+                    s["landmark_asked"] = False
+                if part == "city":
+                    s["addr"]["city_from"] = None
+                s["addr_ask"] = part
+                return [self.say({"line1": "ask_line1", "landmark": "ask_landmark", "pincode": "ask_pincode", "city": "ask_city"}[part])]
+            if n == 5:
+                s["addr"], s["landmark_asked"], s["addr_ask"] = {}, False, "full"
+                return [self.say("ask_address")]
+            return [self.say("not_understood", question=self._address_fix_menu())]
         if menu == "main":
             cod = self.ndr.get("reason_code") == "COD_NOT_READY"
             options = ["prepaid", "deliver", "cancel"] if cod else ["deliver", "cancel"]
@@ -433,14 +458,23 @@ class Engine:
             s["goal"] = "address"
         need_address = s["goal"] == "address" and "address" not in s["done"]
         if p.address_change and need_address and not p.has_address_info:
+            s["addr_ask"] = "full"
             return [self.say("ask_address")]
-        if p.has_address_info or (need_address and (p.line1 or p.landmark or p.pincode)):
+        x = AD.extract(self._last_text)
+        found = any(x.get(k) for k in ("pincode", "city", "landmark", "bad_pin")) or (x.get("line1") and AD._STREET.search(x["line1"]))
+        asked_part = s.get("addr_ask") in ("line1", "landmark", "pincode", "city")
+        only_time = p.has_slot_info and not found
+        if need_address and s.get("addr_unserviceable") and p.affirm and not found:
+            # "Yes, that pincode is right" for a pincode we don't serve: a person takes it, as promised.
+            s["status"], s["stage"] = "handed_off", "human"
+            return [self.say("human_handoff")]
+        if need_address and not only_time and not (p.affirm and not found) and (found or x.get("line1") or x.get("rest") or asked_part or p.negate):
             if p.has_slot_info:
                 self._merge_slot(p)
-            return self._address_flow(p)
-        if need_address and s["addr"] and s["landmark_asked"] and s["addr"].get("landmark") is None and (p.negate or p.unknown):
-            s["addr"]["landmark"] = ""
-            return self._address_flow(Parsed())
+            return self._address_input(x, p)
+        if not need_address and (p.has_address_info or (found and (x.get("pincode") or x.get("bad_pin")) and x.get("line1"))) and self._allowed("address") and "address" not in s["done"]:
+            s["goal"] = "address"  # an address sent unasked: take it
+            return self._address_input(x, p)
         if p.has_slot_info or p.wants_delivery or (p.affirm and s["goal"] != "address"):
             if need_address:
                 self._merge_slot(p)
@@ -515,44 +549,121 @@ class Engine:
         return [self.say("ask_day_slot", options=self._day_menu())]
 
     # ------------------------------------------------------------- address
-    def _address_flow(self, p: Parsed) -> list[str]:
+    def _address_question(self) -> str:
+        """Ask for the next missing part of the address."""
+        s, a = self.s, self.s["addr"]
+        if not a.get("line1"):
+            s["addr_ask"] = "line1" if (a.get("pincode") or a.get("landmark") or a.get("city")) else "full"
+            return self.say("ask_line1") if s["addr_ask"] == "line1" else self.say("ask_address")
+        if a.get("landmark") is None and (not s["landmark_asked"] or s.get("addr_ask") == "landmark"):
+            s["addr_ask"], s["landmark_asked"] = "landmark", True
+            return self.say("ask_landmark")
+        if not a.get("pincode"):
+            s["addr_ask"] = "pincode"
+            return self.say("ask_pincode")
+        if not a.get("city"):
+            s["addr_ask"] = "city"
+            return self.say("ask_city")
+        return self.say("ask_address")
+
+    def _set_pincode_city(self, pin: str, typed_city: str | None) -> None:
+        """City for a new pincode: what the customer typed, else the pincode's own city, else
+        the shipment's old city only if the new pincode is in the same area as the old one."""
+        a = self.s["addr"]
+        from_pin = AD.city_for_pin(pin)
+        old = self.ndr.get("address") or {}
+        if typed_city:
+            a["city"], a["city_from"] = typed_city, "typed"
+        elif from_pin:
+            a["city"], a["city_from"] = from_pin, "pin"
+        elif a.get("city_from") == "typed" and a.get("city"):
+            pass
+        elif old.get("pincode", "")[:3] == pin[:3] and old.get("city"):
+            a["city"], a["city_from"] = old["city"], "old"
+        else:
+            a.pop("city", None)
+            a.pop("city_from", None)
+
+    def _address_input(self, x: dict, p: Parsed) -> list[str]:
+        """Merge whatever parts of the address this message holds, then ask only for what is missing."""
         s = self.s
-        s["goal"] = "address"
+        s["goal"], s["stage"] = "address", "collect"
         a = s["addr"]
-        if p.line1:
-            a["line1"] = p.line1
-        if p.landmark:
-            a["landmark"] = p.landmark
-        if p.city:
-            a["city"] = p.city
-        if p.pincode:
-            pin = p.pincode
-            if not (pin.isdigit() and len(pin) == 6):
-                a.pop("pincode", None)
-                s["stage"] = "collect"
-                return [self.say("pincode_invalid", pin=pin)]
+        ask = s.get("addr_ask")
+        text = (self._last_text or "").strip()
+        no_lm = p.negate or text.lower() == render("no_landmark", self.L).lower() or bool(
+            re.fullmatch(r"\s*(no|none|nothing|nope|na|nahi|nahin|koi nahi|no landmark|nothing nearby|இல்லை|नहीं|कोई नहीं)[\s.!]*", text, re.I))
+        gained = False
+        if ask == "landmark" and not (x.get("pincode") or x.get("city") or x.get("bad_pin")):
+            if no_lm:
+                a["landmark"] = ""
+            else:
+                a["landmark"] = x.get("landmark") or AD._tidy(text) or ""
+            s["landmark_asked"] = True
+            gained = True
+            x = {}
+        elif ask == "line1" and not x.get("line1") and (x.get("rest") or re.search(r"\w", text)) and not (x.get("pincode") or x.get("city")):
+            x = dict(x, line1=x.get("rest") or AD._tidy(text))
+        elif ask == "city" and not x.get("city") and re.search(r"[^\W\d_]", text) and not x.get("pincode"):
+            x = dict(x, city=AD._tidy(text).title(), line1=None, rest=None)
+        elif (a.get("line1") and a.get("landmark") is None and x.get("line1") and not re.search(r"\d", x["line1"])
+              and not (x.get("pincode") or x.get("city") or x.get("landmark")) and ask not in ("line1",)):
+            # "lalitha ladies pg" right after the house and street: that's the landmark
+            x = dict(x, landmark=x["line1"], line1=None)
+        if x.get("line1") and a.get("line1") and ask != "line1" and not AD._STREET.search(x["line1"]):
+            x = dict(x, line1=None)  # "Sorry, ... hai" next to a pincode is not a new street
+        if x.get("line1"):
+            a["line1"] = x["line1"]
+            gained = True
+        if x.get("landmark"):
+            a["landmark"] = x["landmark"]
+            s["landmark_asked"] = True
+            gained = True
+        if x.get("city") and not x.get("pincode"):
+            a["city"], a["city_from"] = x["city"], "typed"
+        if x.get("bad_pin"):
+            s["addr_ask"] = "pincode"
+            a.pop("pincode", None)
+            return [self.say("pincode_invalid", pin=x["bad_pin"])]
+        if x.get("pincode"):
+            pin = x["pincode"]
             info = self.ports.check_pincode(pin)
             if info is not None and not info.get("valid", True):
                 a.pop("pincode", None)
+                s["addr_ask"] = "pincode"
                 return [self.say("pincode_invalid", pin=pin)]
             if info is not None and not info.get("serviceable", True):
                 a.pop("pincode", None)
+                s["addr_ask"], s["addr_unserviceable"] = "pincode", pin
                 return [self.say("pincode_unserviceable", pin=pin)]
-            a["pincode"] = pin
-        s["stage"] = "collect"
-        if not a.get("line1"):
-            return [self.say("ask_line1") if (a.get("pincode") or a.get("landmark")) else self.say("ask_address")]
-        if a.get("landmark") is None:
-            if not s["landmark_asked"]:
-                s["landmark_asked"] = True
-                return [self.say("ask_landmark")]
-            a["landmark"] = ""
-        if not a.get("pincode"):
-            return [self.say("ask_pincode")]
-        city = a.get("city") or (self.ndr.get("address") or {}).get("city", "")
-        s["pending"] = {"action": "address", "payload": {"line1": a["line1"], "landmark": a.get("landmark") or "", "city": city, "pincode": a["pincode"]}}
+            a["pincode"], s["addr_unserviceable"] = pin, None
+            self._set_pincode_city(pin, x.get("city"))
+            gained = True
+        elif x.get("city"):
+            a["city"], a["city_from"] = x["city"], "typed"
+            gained = True
+        if not gained:
+            s["addr_tries"] = s.get("addr_tries", 0) + 1
+            if s["addr_tries"] >= 3:
+                # Don't make the customer repeat themselves: a person takes it from here.
+                s["status"], s["stage"] = "handed_off", "human"
+                return [self.say("address_handoff")]
+            return [self.say("not_understood", question=self._address_question())]
+        s["addr_tries"] = 0
+        if not (a.get("line1") and (a.get("landmark") is not None or s["landmark_asked"]) and a.get("pincode") and a.get("city")):
+            if a.get("landmark") is None and s["landmark_asked"] and a.get("line1") and a.get("pincode") and a.get("city"):
+                a["landmark"] = ""
+            else:
+                return [self._address_question()]
+        s["addr_ask"] = None
+        s["pending"] = {"action": "address", "payload": {"line1": a["line1"], "landmark": a.get("landmark") or "",
+                                                         "city": a["city"], "pincode": a["pincode"]}}
         s["stage"] = "confirm"
         return [self._confirm_text()]
+
+    def _address_fix_menu(self) -> str:
+        self.s["menu"] = "addr_fix"
+        return self.say("what_to_change") + "\n" + render("addr_fix_menu", self.L)
 
     # ------------------------------------------------------------- confirm/execute
     def _confirm_text(self) -> str:

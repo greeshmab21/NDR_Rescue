@@ -153,6 +153,24 @@ T: dict[str, dict[str, str]] = {
         "hi": "धन्यवाद। 6 अंकों का पिनकोड क्या है?",
         "ta": "நன்றி. 6 இலக்க பின்கோடு என்ன?",
     },
+    "ask_city": {
+        "en": "Thanks. Which city is this address in?",
+        "hinglish": "Shukriya. Yeh address kis sheher mein hai?",
+        "hi": "धन्यवाद। यह पता किस शहर में है?",
+        "ta": "நன்றி. இந்த முகவரி எந்த நகரத்தில் உள்ளது?",
+    },
+    "addr_fix_menu": {
+        "en": "1. House number and street\n2. Landmark\n3. Pincode\n4. City\n5. Send the full address again",
+        "hinglish": "1. Ghar number aur gali\n2. Landmark\n3. Pincode\n4. Sheher\n5. Poora address dobara",
+        "hi": "1. मकान नंबर और गली\n2. लैंडमार्क\n3. पिनकोड\n4. शहर\n5. पूरा पता दोबारा",
+        "ta": "1. வீட்டு எண் மற்றும் தெரு\n2. அடையாளம்\n3. பின்கோடு\n4. நகரம்\n5. முழு முகவரியை மீண்டும்",
+    },
+    "address_handoff": {
+        "en": "Sorry for the trouble. I've asked a member of our team to contact you and take the address.",
+        "hinglish": "Takleef ke liye maafi. Hamari team ka koi member aapse sampark karke address le lega.",
+        "hi": "असुविधा के लिए माफ़ी। हमारी टीम का कोई सदस्य आपसे संपर्क करके पता ले लेगा।",
+        "ta": "சிரமத்திற்கு மன்னிக்கவும். எங்கள் குழுவில் ஒருவர் உங்களைத் தொடர்புகொண்டு முகவரியைப் பெறுவார்.",
+    },
     "pincode_invalid": {
         "en": "{pin} doesn't look like a valid pincode. Indian pincodes have 6 digits. Could you check and send it again?",
         "hinglish": "{pin} sahi pincode nahi lag raha. Pincode 6 digit ka hota hai. Ek baar check karke dobara bhejiye?",
