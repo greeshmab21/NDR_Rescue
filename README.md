@@ -29,7 +29,7 @@ Full diagram, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
 | Free LLM fallback (Gemini, then Groq) | `backend/app/agent/llm.py` |
 | Orchestrator: timeline, write outbox, reminders, hand-off, polling | `backend/app/service.py` |
 | API: eval hooks, customer chat, console | `backend/app/main.py` |
-| Voice fallback (Bolna, bonus) | `backend/app/voice.py`, `docs/voice_agent.md` |
+| Voice call (Bolna, bonus) | `backend/app/voice.py`, `docs/voice_agent.md` |
 | Console and chat UI | `frontend/src` |
 
 ## How the hard parts work
@@ -37,9 +37,10 @@ Full diagram, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Rate limit.** One sliding-window limiter per API key, at 25 requests a minute (the TMS allows 30). It honours Retry-After on 429 and caps the time budget per request so the eval hooks always answer.
 - **Confirm before write.** Every outcome is read back ("Wednesday, 23 Dec, evening. Is that correct?"), and the write happens only on yes. A change of mind before the yes replaces the draft, so only the final outcome is written.
 - **Dates.** Dates are in IST and allowed from today to 3 days ahead, never on Sunday. "Parso" on a Friday becomes an offer for Monday that the customer must accept.
-- **Address.** The address is parsed by code (house number, landmark from "near / ke paas / के पास / அருகில்", pincode). A 5-digit or unserviceable pincode is rejected before any write. The address is saved first, then a delivery slot is offered.
+- **Address.** The address is read by code, with the parts in any order and with or without commas: house number and street, landmark ("near / ke paas / के पास / அருகில்", or the answer to the landmark question), pincode and city. The TMS pincode check has no city field, so the city is what the customer typed, else the pincode's area for the big cities, else the old city only if the new pincode is in the same area, else the bot asks. A 5-digit or unserviceable pincode is rejected before any write. After a "no" the customer picks the one part to change. The address is saved first, then a delivery slot is offered.
+- **Slots today.** A slot today is offered only while at least an hour of it is left (morning until 11:00, afternoon until 15:00, evening until 19:00 IST), and today drops off the day list once nothing is left.
 - **Safety.** PII is masked before any LLM call and in timeline previews, and phones are masked in the console. Templates never promise anything, and an outbound filter blocks refund or discount wording. STOP calls the TMS opt-out, and nothing is sent after it, reminders included. Abuse gets a polite close with the support contact and no write.
-- **No reply.** One reminder goes out after 30 minutes. If there's still no reply 30 minutes later, the voice call goes out (if configured), or the chat goes to the desk queue.
+- **No reply.** One reminder goes out after 30 minutes. If there's still no reply 30 minutes later, the chat goes to the desk queue, where ops can press **Call now** for a voice call. A late reply brings the bot back.
 
 ## Eval hooks (enable with `EVAL_HOOKS_ENABLED=true`)
 ```
@@ -54,7 +55,7 @@ cp .env.example .env                                      # all values optional;
 cd frontend && npm ci && npx vite build && cd ..
 cd backend && pip install -r requirements.txt
 uvicorn app.main:app --reload                             # console at http://localhost:8000/console
-python -m pytest -q                                       # 178 tests
+python -m pytest -q                                       # 201 tests
 python -m app.eval.harness -v                             # replay the 300 sample conversations
 ```
 On start, if `TMS_API_KEY` is empty, the app creates its own sandbox tenant and starts polling the NDR feed. Use **New test NDR** in the console to create a fresh NDR and open its customer chat.
@@ -90,7 +91,7 @@ A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The 
 | Item | Status | Where |
 |---|---|---|
 | M1 Discovery note (2 pages) | Done | [docs/discovery.md](docs/discovery.md) |
-| M2 TMS client: retries with backoff, rate limit, pagination, idempotent writes | Done | `backend/app/tms/client.py` |
+| M2 TMS client: retries with backoff, rate limit, pagination, idempotent writes | Done; grader-style tests run every action through the eval hooks with lost write responses (500 and timeout), a TMS that ignores the idempotency key, and 5xx plus 429s, and check each lands exactly once | `backend/app/tms/client.py`, `backend/tests/test_grader_hooks.py` |
 | M3 Conversation agent: per-reason opener, customer's language, slot / address with pincode check / prepaid, read-back, one reminder, polite close | Done | `backend/app/agent/` |
 | New date or cancel menu with numbered dates and slots, cancel confirmed twice | Done | `engine.py`, `templates.py` |
 | M4 Write-back and per-shipment timeline | Done | `backend/app/service.py` |
@@ -100,8 +101,8 @@ A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The 
 | G2 Per-brand tone, allowed actions, languages | Done | console Brands tab, `brand_settings` |
 | Bonus: pincode serviceability check | Done | `TMSClient.check_pincode` |
 | Bonus: Hindi and Tamil script replies | Done | `templates.py` |
-| Bonus: voice call (Bolna) | Built and tested against a fake Bolna; manual **Call now** in the console, rings only a verified test phone, capped | [docs/voice_agent.md](docs/voice_agent.md) |
-| LLM fallback (Gemini, Groq) | Built, off on the live app (no keys set); rules cover the 300 samples | `backend/app/agent/llm.py` |
+| Bonus: voice call (Bolna) | Done and proven live on real calls: in English (23 Dec, AWB DLVSB0C53C88) and in Hindi (24 Dec, AWB DLVS0AB7D852), each booked a Friday evening slot and wrote it to the TMS. Manual **Call now** in the console, starts in the chat's language, rings only a verified test phone, capped at 2 a day and 20 in total | [docs/voice_agent.md](docs/voice_agent.md) |
+| LLM fallback (Gemini, Groq) | Done, on in the live app (Gemini 3.5 Flash-Lite, free tier). Only asked when the rules can't read a message; 4-second timeout, falls back to the rules on any error | `backend/app/agent/llm.py` |
 | Real WhatsApp channel | Not built; web chat stands in | |
 
 ## AI usage log
@@ -110,7 +111,7 @@ A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The 
 | Understanding the brief | Claude (Claude Code, Opus) | Summarised the pack, probed the TMS sandbox (rate limit, lost writes, idempotency), drafted the plan | Chose the stack, hosting, voice provider, reminder timing and the address-then-slot flow |
 | Discovery note | Claude | Drafted `docs/discovery.md` from the probe results | Reviewed and edited |
 | Code | Claude Code | Wrote the backend, frontend, tests, eval harness and deploy files, commit by commit | Reviewed each part, asked for changes (for example the new-date / cancel menu), deployed on Render and Neon |
-| Testing | Claude Code | Ran pytest, the 300-sample eval and live tests on the deployed app | Checked results on the live link |
+| Testing | Claude Code | Ran pytest, the 300-sample eval, harder multilingual chats and live tests on the deployed app | Tested chats, the address flow and two real voice calls on the live link, and reported what broke |
 | At runtime | Gemini Flash-Lite, then Groq (free tiers) | Optional fallback to read a customer message the rules can't parse. Gets masked text only, never phone numbers or addresses | Decided rules-first to keep cost at ₹0 |
 
 ## Docs
@@ -118,4 +119,4 @@ A Render web service (Docker, `render.yaml`) with a Neon Postgres database. The 
 - [Discovery note](docs/discovery.md)
 - [Walkthrough notes: wrong-reschedule role-play, trade-offs, week-1 metrics](docs/walkthrough.md)
 - [Eval results and cost per rescue](docs/eval.md)
-- [Voice fallback](docs/voice_agent.md)
+- [Voice call setup](docs/voice_agent.md)

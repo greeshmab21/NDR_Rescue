@@ -1,6 +1,8 @@
-# Voice fallback (Bolna)
+# Voice call (Bolna)
 
-Customers who don't answer the chat get one reminder after 30 minutes. If they still haven't replied 30 minutes later, and voice is configured, the worker places **one** outbound call through Bolna instead of handing straight to the desk. Anything the call can't settle goes to the desk.
+Ops can call a customer from the console (**Call now**) when the chat doesn't settle it, for example after the one reminder goes unanswered. The call agent offers the same choices as the chat, and a clear answer is written to the TMS exactly like a chat answer. Anything the call can't settle goes to the desk.
+
+**Proven live:** an English call on 23 Dec (AWB DLVSB0C53C88) and a Hindi call on 24 Dec (AWB DLVS0AB7D852) each booked a Friday evening slot and wrote it to the TMS.
 
 ## How calls are placed
 - **Manual by default.** Ops press **Call now** on a conversation in the console. Reminders, new shipments and eval runs never place a call on their own. `VOICE_AUTO_CALL=true` turns on the automatic call after the reminder.
@@ -9,10 +11,12 @@ Customers who don't answer the chat get one reminder after 30 minutes. If they s
 - **Result.** The worker polls Bolna until the call is `completed`. It uses the agent's `extracted_data` if present, otherwise it reads the customer's lines in the transcript with the same rules as chat (no LLM). A clear answer is written to the TMS through the same idempotent path and confirmed in the chat; anything else goes to the desk.
 
 ## Setup
-1. In Bolna's Agent Studio, create an agent with the prompt below. Variables in single braces like `{brand}` are filled from the call's `user_data` (Bolna accepts `{x}` and `{{x}}`). Set the maximum call duration to 90 seconds in the agent's Engine tab. The extractions below are optional but make results more reliable.
+1. In Bolna's Agent Studio, create an agent with the prompt below. Variables like `{brand}` are filled from the call's `user_data`. The prompt accepts `{x}` and `{{x}}`; the welcome message field only documents `{{x}}`, so use double braces there. Set the maximum call duration to 90 seconds in the agent's Engine tab. The extractions below are optional but make results more reliable.
    Set the agent's **Agent Welcome Message** to:
-   `Hello {customer_first_name}, I'm calling from Dellivery about your {brand} order. We couldn't deliver it. Is this a good time to talk?`
-   (Without it the call can open with Bolna's default greeting, which names Bolna.) A "yes" to this question books nothing: only a "yes" to a full read-back with a day and a slot does.
+   `Hello {{customer_first_name}}, I'm calling from Dellivery about your {{brand}} order. We couldn't deliver it. Is this a good time to talk?`
+   For Hindi, open the field's **Translations** button and set the Hindi welcome to:
+   `नमस्ते {{customer_first_name}} जी, Dellivery से आपके {{brand}} ऑर्डर के बारे में कॉल है। हम इसे डिलीवर नहीं कर पाए। क्या अभी बात कर सकते हैं?`
+   If a language's box is left empty, the default message plays. Without a welcome message the call can open with Bolna's default greeting, which names Bolna; also keep the prompt's first line ("Never mention Bolna") in every language tab. A "yes" to this question books nothing: only a "yes" to a full read-back with a day and a slot does.
 2. Verify your own phone number in Bolna (trial accounts can only call verified numbers).
 3. Set on the deployment: `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `VOICE_TEST_PHONE` (your verified number). Without all three, voice stays off.
 
