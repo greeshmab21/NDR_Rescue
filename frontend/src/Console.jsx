@@ -5,7 +5,12 @@ const STATUSES = ['active', 'resolved', 'handed_off', 'rto', 'opted_out', 'close
 const LANGS = { en: 'English', hinglish: 'Hinglish', hi: 'Hindi', ta: 'Tamil' }
 const REASONS = ['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'FUTURE_DELIVERY_REQUESTED', 'CUSTOMER_REFUSED', 'COD_NOT_READY']
 const STATUS_LABEL = { active: 'In progress', resolved: 'Resolved', handed_off: 'Needs ops', rto: 'Return confirmed', opted_out: 'Opted out', closed_abuse: 'Closed (abuse)' }
-const pretty = (s) => (s || '').toLowerCase().replace(/_/g, ' ')
+const ACTION_LABEL = { reattempt: 'Re-attempt', address: 'Address', prepaid: 'Prepaid', rto: 'Return' }
+// 'COD_NOT_READY' -> 'COD not ready'
+const pretty = (s) => {
+  const t = (s || '').toLowerCase().replace(/_/g, ' ').replace(/\b(ndr|cod|rto|tms)\b/g, (w) => w.toUpperCase())
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
 
 function Metrics({ m }) {
   if (!m) return null
@@ -17,8 +22,8 @@ function Metrics({ m }) {
     ['Rescued', pct(m.rescued_pct), `${m.rescued} shipments`],
     ['Returns', m.rto_confirmed, `${m.opted_out} opted out`],
     ['Needs ops', m.needs_attention, `${m.handed_off} handed off`],
-    ['Median time to resolve', m.median_minutes_to_resolve == null ? '–' : `${m.median_minutes_to_resolve} min`, `contact in ${m.median_minutes_attempt_to_contact ?? '–'} min`],
-    ['₹ per rescue', m.inr_per_rescued_shipment == null ? '₹0' : `₹${m.inr_per_rescued_shipment}`, `LLM calls ${m.llm.calls}, free tier`],
+    ['Median resolve time', m.median_minutes_to_resolve == null ? '–' : `${m.median_minutes_to_resolve} min`, `contact in ${m.median_minutes_attempt_to_contact ?? '–'} min`],
+    ['₹ per rescue', m.inr_per_rescued_shipment == null ? '₹0' : `₹${m.inr_per_rescued_shipment}`, `${m.llm.calls} LLM calls, free tier`],
     ['RTO cost avoided', `₹${m.rto_cost_avoided_inr.toLocaleString('en-IN')}`, 'at ₹175 per RTO'],
   ]
   return (
@@ -70,7 +75,7 @@ function Detail({ id, onChange }) {
             <span className={`tag st-${c.status}`}>{STATUS_LABEL[c.status] || c.status}</span>
             <span className="tag">{pretty(c.reason_code)}</span>
             {c.language && <span className="tag">{LANGS[c.language] || c.language}</span>}
-            {c.outcome && <span className="tag">outcome: {pretty(c.outcome)}</span>}
+            {c.outcome && <span className="tag">Outcome: {pretty(c.outcome)}</span>}
             <span className="tag">{ndr.courier_remark}</span>
           </div>
         </div>
@@ -125,9 +130,9 @@ function Detail({ id, onChange }) {
           <ol className="timeline">
             {c.timeline.map((e) => (
               <li key={e.id} className={`ev ev-${e.type}`}>
-                <span className="ev-time">{fmtTime(e.at)}</span>
                 <span className="ev-type">{pretty(e.type)}</span>
-                <span className="ev-detail">{Object.entries(e.detail || {}).filter(([k, v]) => v !== null && v !== '' && k !== 'payload').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</span>
+                <span className="ev-time">{fmtTime(e.at)}</span>
+                <span className="ev-detail">{Object.entries(e.detail || {}).filter(([k, v]) => v !== null && v !== '' && k !== 'payload').map(([k, v]) => `${k.replace(/_/g, ' ')}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</span>
               </li>
             ))}
           </ol>
@@ -159,7 +164,7 @@ function Brands() {
           <tr key={b.brand}>
             <td>{b.brand}</td>
             <td><select value={b.tone} onChange={(e) => save({ ...b, tone: e.target.value })}><option>friendly</option><option>formal</option></select></td>
-            <td>{['reattempt', 'address', 'prepaid', 'rto'].map((a) => <label key={a} className="chk"><input type="checkbox" checked={b.allowed_actions.includes(a)} onChange={() => toggle(b, 'allowed_actions', a)} />{a}</label>)}</td>
+            <td>{Object.keys(ACTION_LABEL).map((a) => <label key={a} className="chk"><input type="checkbox" checked={b.allowed_actions.includes(a)} onChange={() => toggle(b, 'allowed_actions', a)} />{ACTION_LABEL[a]}</label>)}</td>
             <td>{Object.keys(LANGS).map((l) => <label key={l} className="chk"><input type="checkbox" checked={b.languages.includes(l)} onChange={() => toggle(b, 'languages', l)} />{LANGS[l]}</label>)}</td>
             <td><input defaultValue={b.ops_contact} onBlur={(e) => e.target.value !== b.ops_contact && save({ ...b, ops_contact: e.target.value })} /></td>
           </tr>))}</tbody></table>
@@ -209,7 +214,7 @@ export default function Console() {
   return (
     <div className="console">
       <header className="topbar">
-        <div className="brandmark">NDR Rescue <span className="muted">· Dellivery ops console</span></div>
+        <div className="brandmark">NDR Rescue <span className="muted">Dellivery ops console</span></div>
         <nav>
           <button className={tab === 'convs' ? 'tab on' : 'tab'} onClick={() => setTab('convs')}>Conversations</button>
           <button className={tab === 'brands' ? 'tab on' : 'tab'} onClick={() => setTab('brands')}>Brand settings</button>
@@ -228,19 +233,19 @@ export default function Console() {
           <aside className="listpane">
             <div className="filters">
               <input placeholder="Search AWB or city" value={filters.q} onChange={f('q')} />
+              <select value={filters.attention} onChange={f('attention')}><option value="">All chats</option><option value="true">Needs ops</option></select>
               <select value={filters.status} onChange={f('status')}><option value="">All statuses</option>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
               <select value={filters.reason} onChange={f('reason')}><option value="">All reasons</option>{REASONS.map((r) => <option key={r} value={r}>{pretty(r)}</option>)}</select>
               <select value={filters.language} onChange={f('language')}><option value="">All languages</option>{Object.entries(LANGS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
               <select value={filters.brand} onChange={f('brand')}><option value="">All brands</option>{list.facets.brands.map((b) => <option key={b}>{b}</option>)}</select>
-              <select value={filters.attention} onChange={f('attention')}><option value="">Any</option><option value="true">Needs ops</option></select>
             </div>
-            <div className="muted small">{list.total} conversations</div>
+            <div className="list-count">{list.total} conversations</div>
             <ul className="convlist">
               {list.items.map((c) => (
                 <li key={c.id} className={`${sel === c.id ? 'sel' : ''} ${c.needs_attention ? 'attn' : ''}`} onClick={() => select(c.id)}>
-                  <div className="cl-top"><b>{c.customer || '—'}</b> <span className="muted">{c.awb}</span><span className={`dot st-${c.status}`} title={c.status} /></div>
+                  <div className="cl-top"><b>{c.customer || '—'}</b><span className="muted">{c.awb}</span></div>
                   <div className="cl-sub">{c.brand} · {pretty(c.reason_code)} · {LANGS[c.language] || c.language}</div>
-                  <div className="cl-sub"><span className={`tag st-${c.status}`}>{STATUS_LABEL[c.status] || c.status}</span>{c.human_takeover && <span className="tag warn">human</span>} <span className="muted">{fmtTime(c.updated_at)}</span></div>
+                  <div className="cl-foot"><span className={`tag st-${c.status}`}>{STATUS_LABEL[c.status] || c.status}</span>{c.human_takeover && <span className="tag warn">Human</span>}<span className="muted">{fmtTime(c.updated_at)}</span></div>
                 </li>
               ))}
             </ul>
