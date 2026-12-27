@@ -128,7 +128,8 @@ table.list td:last-child input { width: 150px; }
 .chat-title { font-size: 18px; font-weight: 600; line-height: 1.35; }
 .chat-sub { font-size: var(--small); color: #d5e7e4; }
 .chat-body { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 16px 14px; overflow-y: auto; }
-.bubble { max-width: 86%; padding: 10px 14px 7px; background: var(--card); border-radius: 14px; box-shadow: 0 1px 2px rgba(23, 33, 43, .14); font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* flex-shrink: 0 keeps a long chat scrolling instead of squashing the bubble with the buttons. */
+.bubble { flex-shrink: 0; max-width: 86%; padding: 10px 14px 7px; background: var(--card); border-radius: 14px; box-shadow: 0 1px 2px rgba(23, 33, 43, .14); font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble.them { align-self: flex-start; border-top-left-radius: 4px; }
 .bubble.me { align-self: flex-end; background: #d3ece7; border-top-right-radius: 4px; }
 .bubble-tag { font-size: var(--small); font-weight: 600; color: #a34a08; }
