@@ -5,5 +5,10 @@ __pycache__/
 venv/
 .env
 *.db
+*.db-shm
+*.db-wal
+*.db-journal
+.DS_Store
+*.log
 node_modules/
 frontend/dist/

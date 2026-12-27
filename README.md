@@ -9,6 +9,8 @@ An AI agent that rescues failed cash-on-delivery shipments for **Dellivery**. Fo
 
 ![console](docs/img/console.png)
 
+![customer chat](docs/img/chat.png)
+
 ## Live demo and test logins
 - **Live app:** https://ndr-rescue-ugdx.onrender.com (ops console at `/console`). Works in an incognito window. The first load can take up to a minute if the free server was asleep.
 - **Logins:** none needed. The console is open for the demo (`CONSOLE_TOKEN` is not set on the live app). If you set `CONSOLE_TOKEN`, the console asks for that token once and keeps it in the browser.
